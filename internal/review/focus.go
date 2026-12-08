@@ -92,6 +92,11 @@ type Focus struct {
 	// symbol the history does not know and without a history.
 	History *SymbolHistory `json:",omitempty"`
 
+	// Evidence is what the tests say of a function or method the item
+	// adds or edits: whether any test calls it and whether tests changed
+	// with it. It is nil for other declarations and for deletions.
+	Evidence *TestEvidence `json:",omitempty"`
+
 	// Through, for a FocusExternal item listed with others leaving the
 	// changed code by the same call, names the function where their paths
 	// meet (see meet), with no Path or Line; it is zero for an item listed
@@ -171,10 +176,15 @@ func (f Focus) MarshalJSON() ([]byte, error) {
 // left counts for more among the items of its kind, up to maxFactor times,
 // and says so (see SymbolHistory). What the history says of the review as
 // a whole, in place of each item, is returned as the note.
-func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *past) (out []Focus, note string) {
+//
+// With ch, what the whole merge request changed, a function no test calls,
+// or one that gains branches while none of its tests changed, counts for
+// more as well, and says so (see TestEvidence). What the history and the
+// tests add to an item's weight adds up: 1.3 and 1.2 make 1.5.
+func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *past, ch *changed) (out []Focus, note string) {
 	var external, breaking, behavior []Focus
 	weights := map[int]float64{}
-	histories := map[int]*SymbolHistory{}
+	found := map[int]Focus{}
 	for i, c := range r.Changes {
 		var f Focus
 		switch {
@@ -189,8 +199,8 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 		default:
 			continue
 		}
-		f.History = p.of(c)
-		weights[i], histories[i] = weight(c, f.Reaches), f.History
+		f.History, f.Evidence = p.of(c), ch.evidence(c)
+		weights[i], found[i] = weight(c, f.Reaches), f
 		switch {
 		case len(caps[i]) > 0:
 			f.Kind, f.Capabilities = FocusExternal, caps[i]
@@ -202,8 +212,8 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 		}
 	}
 	note = p.judge()
-	for i, h := range histories {
-		weights[i] *= h.factor()
+	for i, f := range found {
+		weights[i] *= f.History.factor() + f.Evidence.factor() - 1
 	}
 	byWeight := func(a, b Focus) int { return cmp.Compare(weights[b.Change], weights[a.Change]) }
 	slices.SortStableFunc(behavior, byWeight)

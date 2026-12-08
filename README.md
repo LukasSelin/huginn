@@ -127,7 +127,7 @@ The UI is backed by a small JSON API:
 | `GET /api/layers?step=commit\|week\|month` | every frame's live packages with their layer, and the references between them, marking those that run within a cycle; packages carry the journey's map layout |
 | `GET /api/affinity/types?months=n` | the struct types with methods, ranked by how much they seem to do, with edits counted over the last `n` months (12; 0 for all history) |
 | `GET /api/affinity?type=id\|name=dir.Type&months=n` | one type's affinity report, as `huginn affinity -json` prints it: the matrix, blocks, findings, change coupling, clients, names, suggested order and disagreements |
-| `GET /api/review?head=rev&base=rev&path=dir` | a merge request's review, as `huginn review` reports it, with what to look at first under `focus`: `head` defaults to `HEAD`, `base` to the remote's default branch, and `path`, repeated, limits it to folders; works while indexing. With `caps=1`, and capslock on `PATH`, it also traces what the change reaches outside the process, under each item's `capabilities`, with the call the first of them leaves the changed code by under `exit` (items leaving by the same call come one after another), where the group's paths meet under `through`, and on each capability `leavesChange` and `leaves`, the steps of its path leaving the changed code and the repository's, and `throughAt`, the step passing where they meet, and says so in `traced`. Once the history is indexed, each item editing existing code has under `history` what the history says of its symbol before the change: `edits` and `fixes`, `known`, `familiarity`, `departed` and `firstEdit`, the `factor` it multiplies the item's rank by and the `notes` saying why; what it says of the review as a whole, that every edit is its author's first, is under `historyNote`. The page's other views come as `paths` (what each edit does to its function's paths), `parts` (the changed functions split into parts to read one at a time) and `layers` (the packages the change touches on the layers of the whole codebase) |
+| `GET /api/review?head=rev&base=rev&path=dir` | a merge request's review, as `huginn review` reports it, with what to look at first under `focus`: `head` defaults to `HEAD`, `base` to the remote's default branch, and `path`, repeated, limits it to folders; works while indexing. With `caps=1`, and capslock on `PATH`, it also traces what the change reaches outside the process, under each item's `capabilities`, with the call the first of them leaves the changed code by under `exit` (items leaving by the same call come one after another), where the group's paths meet under `through`, and on each capability `leavesChange` and `leaves`, the steps of its path leaving the changed code and the repository's, and `throughAt`, the step passing where they meet, and says so in `traced`. Once the history is indexed, each item editing existing code has under `history` what the history says of its symbol before the change: `edits` and `fixes`, `known`, `familiarity`, `departed` and `firstEdit`, the `factor` it multiplies the item's rank by, the `notes` saying why and under `missing` the symbols it usually changes with that the change leaves alone; what it says of the review as a whole, that every edit is its author's first, is under `historyNote`. With or without the history, each function or method on an item has under `evidence` what the tests say of it: `calling`, `changed`, `nearby`, `factor` and `note`. The page's other views come as `paths` (what each edit does to its function's paths), `parts` (the changed functions split into parts to read one at a time) and `layers` (the packages the change touches on the layers of the whole codebase) |
 | `GET /api/review/options?head=rev` | what the review page offers to pick from: the branch checked out, the default target, every branch, and the directories holding Go code at `head` |
 
 ### `huginn silos`
@@ -359,10 +359,12 @@ then what it reaches, then what it is made of:
   touches. New code, pure renames and moves, and tests are left out, the
   diff shows them whole, unless the new code reaches outside the process.
   Six edits, and six changes reaching outside, are listed; the rest are
-  counted. With the history indexed (`-history`), an edit of a symbol that
-  was often fixed, or that its author does not know, moves up among the
-  edits and says why (see
-  [What the history says](#what-the-history-says)).
+  counted. A function no test calls, or one that gains branches while none
+  of its tests changed, moves up among the edits and says so (see
+  [What the tests say](#what-the-tests-say)). With the history indexed
+  (`-history`), so does an edit of a symbol that was often fixed, that its
+  author does not know, or that leaves alone a symbol it usually changes
+  with (see [What the history says](#what-the-history-says)).
 - **Impact** is the blast radius: the existing declarations anywhere in the
   repository that use what changed. Production code is counted first and
   listed first, and the call sites in tests are counted apart, since they
@@ -520,6 +522,47 @@ git commands, `net.Listen`, `http.Error`, `os.Stat`. capslock reports one path
 per capability, the shortest, so a capability whose shortest path was
 dropped is missed even when a longer, real one exists.
 
+#### What the tests say
+
+A change to what a function does that comes without a change to a test is
+one nobody wrote a test for. So each function or method the merge request
+adds or edits, on a *Look here first* item, says what the tests say of it:
+how many test functions call it at the head, how many of those the merge
+request adds or edits, and whether it touches any test in the function's
+directory. This needs no history and no flag.
+
+```
+Look here first
+  [edit] billing.Refund  billing/billing.go:21
+      1 new path: if cents < 0
+      +3 stmts · cyclomatic 3 → 4 · called by web.Serve · 2 in tests
+      tests: gains branches, but none of the 2 tests calling it changed
+  [edit] billing.Charge  billing/billing.go:3
+      1 new path: if cents < 0
+      +3 stmts · cyclomatic 3 → 4 · called by web.Serve · 3 in tests
+      tests: 1 of the 3 tests calling it changed with it
+```
+
+| the tests say | the item says | adds to the factor |
+| --- | --- | --- |
+| no test calls it, and the merge request touches no test in its directory | `no test calls it, and no test of its package changed` | 0.3 |
+| no test calls it, tests in its directory changed, and it is new or gains branches | `no test calls it directly` | 0.15 |
+| tests call it, none of them changed, and its cyclomatic complexity went up | `gains branches, but none of the 2 tests calling it changed` | 0.2 |
+| some of the tests calling it changed | `1 of the 3 tests calling it changed with it` | nothing |
+
+Everything else says nothing: an edit that adds no branch and whose tests
+still pass unchanged is what tests are for, and a helper no test calls by
+name is usually covered through its callers when tests nearby changed.
+The factor multiplies the item's weight among the items of its kind, as
+the history's does, and the two add up: 1.3 from the tests and 1.2 from
+the history make 1.5. The evidence is about direct calls only: huginn does
+not run the tests or follow them through other functions, so `no test
+calls it directly` is a pointer to check, not a finding. Types, variables,
+constants and deletions have no such line. With folders, tests the merge
+request changes outside them still count. `-format json` has the counts
+under each item's `Evidence`: `Calling`, `Changed`, `Nearby`, `Factor` and
+`Note` (`evidence`, in lower camel case, in `/api/review`).
+
 #### What the history says
 
 The size of an edit and its reach come from the change itself. The
@@ -563,7 +606,7 @@ symbol the history does not know, new code, and a review without
 
 The history moves an item only among the items of its kind, by
 multiplying the weight that orders them, size times reach, by a factor
-between 1 and 1.825, so a much larger edit still comes first:
+between 1 and 2.025, so a much larger edit still comes first:
 
 | the history says | the item says | adds to the factor |
 | --- | --- | --- |
@@ -571,6 +614,7 @@ between 1 and 1.825, so a much larger edit still comes first:
 | none of the authors edited the symbol before, though they edited another the change edits | `first edit here by its author` | 0.125 |
 | otherwise, the authors hold under 20% of the knowledge of it | `its author knows 12% of it` | 0.0625 |
 | people who have left hold over half of the knowledge of it | `who knows it has left` | 0.2 |
+| a symbol the merge request does not touch changed in at least 3 of this one's edits of the last year, and at least 60% of them | `usually changes with web.focusJSON (4 of its 5 edits), untouched here` | 0.2 |
 
 One fix says little, so it says nothing. That a symbol was often fixed is
 a fact about the code, and that its author is new to it one about who the
@@ -599,11 +643,26 @@ before, gets `the merge request's author edited none of these symbols
 before: …` instead. What the other lines say, the fixes and who has left,
 is still said on each item.
 
+The last row is the missing co-change: two symbols that were edited in
+the same commits again and again, a type and what encodes it, a text
+report and its markdown twin, are usually edited together for a reason,
+and a merge request that edits one and leaves the other alone may have
+forgotten it. Up to three such symbols are named, those that changed with
+the item's most often first. Only edits count, not the commit that added
+both, and commits editing more than 40 symbols are left out, as for the
+change coupling of a type's methods. What the merge request touches is
+read from its whole diff, so with folders a symbol it edits outside them
+is not missing. Since the index follows first parents, on a repository
+that merges with merge commits "the same commit" is the same pull
+request.
+
 `-format json` gives each item's counts under `History`: `Edits` and
 `Fixes`, `Known` (whether the history tells who knows the symbol),
 `Familiarity` and `Departed` (shares from 0 to 1), `FirstEdit`, `Factor`
 and `Notes`, also for a symbol whose history moves nothing (its `Notes`
-are then `[]`); an item
+are then `[]`), and under `Missing`, when there are any, the symbols it
+usually changes with: `Name`, `Path`, `Line`, and `Together` of its
+`Edits` (`missing` in `/api/review`, always a list); an item
 without a history has no such field (`/api/review` has them in lower
 camel case under `history`). `FirstEdit` is true of an item also when the
 review says it once: that line is under `HistoryNote` at the top level
@@ -651,7 +710,9 @@ symbols lead to their changes. With capslock on `PATH` when `huginn serve`
 starts (and without `-caps=false`), the page shows the review at once and
 then traces what reaches outside the process, adding those paths to the
 top of *Look here first* when capslock is done; what it traced is kept, so
-a merge base many reviews share is traced once. A review asked for once
+a merge base many reviews share is traced once. Each function on the
+list says what the tests say of it (see
+[What the tests say](#what-the-tests-say)), and a review asked for once
 the history is indexed also says, on each edit of existing code the
 history moved, why (see [What the history says](#what-the-history-says));
 the line's tooltip has the counts, and what the history says of the review
@@ -845,9 +906,11 @@ git log / cat-file ──► internal/git ──► internal/ast ──► inter
   touches on the layers of the whole codebase (`layers.go`); `huginn review`
   does not print these. With an indexed history it reads, for each symbol
   the change edits, how often it was fixed before the merge base and how
-  much of it the merge request's authors know (`history.go`), from
+  much of it the merge request's authors know, and which symbols it
+  usually changed with that the change leaves alone (`history.go`), from
   **internal/health**'s reading of commit messages and the knowledge
-  model.
+  model. Whether tests changed with a function is read from the diff and
+  the callers alone (`evidence.go`).
 - **internal/knowledge** is the knowledge model: each author's decayed weight
   in each live symbol, and who counts as departed. The journey rolls it up
   per package frame by frame; **internal/silos** reads it at the last

@@ -171,6 +171,13 @@ func TestReviewAPIHistory(t *testing.T) {
 	if rv.HistoryNote != "" {
 		t.Errorf("history note = %q, want none", rv.HistoryNote)
 	}
+	if h != nil && (h.Missing == nil || len(h.Missing) != 0) {
+		t.Errorf("missing = %+v, want an empty list", h.Missing)
+	}
+	// No test calls store.Open, and the merge request changes none.
+	if ev := rv.Focus[0].Evidence; ev == nil || ev.Calling != 0 || ev.Nearby || ev.Factor <= 1 || ev.Note != "no test calls it, and no test of its package changed" {
+		t.Errorf("evidence of store.Open = %+v", ev)
+	}
 }
 
 // An author who wrote none of the indexed commits before the merge request

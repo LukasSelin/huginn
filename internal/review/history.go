@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -44,6 +45,22 @@ type SymbolHistory struct {
 	// says so once (see Review.HistoryNote).
 	Factor float64
 	Notes  []string
+
+	// Missing are the symbols that usually changed in the same commits as
+	// this one and that the merge request leaves alone, those that changed
+	// with it most often first: at most maxMissing of them.
+	Missing []CoChange `json:",omitempty"`
+}
+
+// CoChange is a symbol that changed together with another before the merge
+// request: in Together of the other's Edits in the last year of history up
+// to the merge base, commits changing many symbols at once aside.
+type CoChange struct {
+	Name string // qualified with the package name: "web.focusJSON"
+	Path string // where the merge base declares it
+	Line int
+
+	Together, Edits int
 }
 
 // What the history must show to move an item, and by how much. A symbol is
@@ -71,7 +88,15 @@ const (
 	firstEditTerm  = fixTerm * minFixShare
 	unfamiliarTerm = firstEditTerm / 2
 	departedTerm   = 0.2
-	maxFactor      = 1 + fixTerm + firstEditTerm + departedTerm
+	maxFactor      = 1 + fixTerm + firstEditTerm + departedTerm + missingTerm
+
+	// A symbol usually changes with another when at least minTogether of
+	// its edits, and minTogetherShare of them, changed the other too. An
+	// edit that leaves such a symbol alone may have forgotten it.
+	minTogether      = 3
+	minTogetherShare = 0.6
+	maxMissing       = 3
+	missingTerm      = 0.2
 )
 
 // factor is what to multiply an item's weight by: 1 without a history.
@@ -117,6 +142,20 @@ func (s *SymbolHistory) judge(authors int, firstEdits bool) {
 	}
 }
 
+// missingNote says which symbols usually changed with this one and did not
+// now: "usually changes with web.focusJSON (4 of its 5 edits), untouched
+// here", or "" when there is none.
+func (s *SymbolHistory) missingNote() string {
+	if len(s.Missing) == 0 {
+		return ""
+	}
+	var names []string
+	for _, m := range s.Missing {
+		names = append(names, fmt.Sprintf("%s (%d of its %s)", m.Name, m.Together, plural(m.Edits, "edit")))
+	}
+	return "usually changes with " + strings.Join(names, ", ") + ", untouched here"
+}
+
 // judge sets the factor and the notes of every history that was asked
 // for, once all were. A first edit counts only if it tells the review's
 // items apart: if the authors edited some of the symbols before and not
@@ -140,6 +179,10 @@ func (p *past) judge() string {
 	}
 	for _, s := range p.seen {
 		s.judge(len(p.authors), first > 0 && edited > 0)
+		if note := s.missingNote(); note != "" {
+			s.Factor += missingTerm
+			s.Notes = append(s.Notes, note)
+		}
 	}
 	if first == 0 || edited > 0 {
 		return ""
@@ -161,14 +204,18 @@ func (p *past) judge() string {
 type past struct {
 	h      *lineage.History
 	cutoff int       // position of the last revision at or before the merge base
-	at     time.Time // when the merge request was written: its latest commit
+	when   time.Time // the merge request was written: its latest commit
 
 	authors []string         // of the merge request
-	active  map[string]bool  // who committed in the AwayAfter up to at, past the merge base
+	active  map[string]bool  // who committed in the AwayAfter up to when, past the merge base
 	model   *knowledge.Model // fed the events up to cutoff of the symbols asked for
 	before  map[place]string // the key of the symbol declared at a place at the merge base
 	then    map[locator]*lineage.Symbol
 	seen    map[lineage.ID]*SymbolHistory
+
+	changes []ast.Change            // everything the merge request changed
+	touched map[lineage.ID]bool     // the symbols among them, set with edited
+	edited  map[string][]lineage.ID // the symbols each revision up to cutoff edited
 }
 
 // locator is where a symbol is in one revision: its file and key.
@@ -182,7 +229,7 @@ type place struct {
 
 // newPast returns the history h as it was before the merge request rv, or
 // nil when h is nil, empty or holds nothing at or before the merge base.
-func newPast(ctx context.Context, repo *git.Repo, h *lineage.History, rv *Review, in semdiff.Input) (*past, error) {
+func newPast(ctx context.Context, repo *git.Repo, h *lineage.History, rv *Review, in semdiff.Input, ch *changed) (*past, error) {
 	if h == nil || h.Revisions() == 0 {
 		return nil, nil
 	}
@@ -203,20 +250,21 @@ func newPast(ctx context.Context, repo *git.Repo, h *lineage.History, rv *Review
 	}
 	p := &past{
 		h: h, cutoff: last, model: knowledge.New(h),
-		before: places(semdiff.TreeBefore(in.Tree, in.Files)),
-		active: map[string]bool{},
-		seen:   map[lineage.ID]*SymbolHistory{},
+		before:  places(semdiff.TreeBefore(in.Tree, in.Files)),
+		active:  map[string]bool{},
+		seen:    map[lineage.ID]*SymbolHistory{},
+		changes: ch.all,
 	}
-	_, p.at = h.RevisionAt(last)
+	_, p.when = h.RevisionAt(last)
 	for _, a := range authors {
 		p.authors = append(p.authors, a.Name)
-		if a.Last.After(p.at) {
-			p.at = a.Last
+		if a.Last.After(p.when) {
+			p.when = a.Last
 		}
 	}
 	for _, a := range append(since, authors...) {
 		for _, t := range a.Times {
-			if !t.After(p.at) && p.at.Sub(t) <= knowledge.AwayAfter {
+			if !t.After(p.when) && p.when.Sub(t) <= knowledge.AwayAfter {
 				p.active[a.Name] = true
 			}
 		}
@@ -281,8 +329,79 @@ func (p *past) of(c semdiff.Change) *SymbolHistory {
 		}
 	}
 	p.knowledge(sym, events, s)
+	s.Missing = p.missing(sym, events)
 	p.seen[sym.ID] = s
 	return s
+}
+
+// missing returns the symbols that usually changed in the same revisions
+// as sym, of which events are those up to the merge base, and that the
+// merge request does not touch: see CoChange.
+func (p *past) missing(sym *lineage.Symbol, events []lineage.Event) []CoChange {
+	p.index()
+	_, last := p.h.RevisionAt(p.cutoff)
+	since := last.Add(-couplingWindow)
+	edits, together := 0, map[lineage.ID]int{}
+	for _, e := range events {
+		ids := p.edited[e.SHA]
+		if e.Old == nil || e.New == nil || e.Time.Before(since) || len(ids) > maxCommitSymbols {
+			continue
+		}
+		edits++
+		for _, id := range ids {
+			if id != sym.ID {
+				together[id]++
+			}
+		}
+	}
+	var out []CoChange
+	for id, n := range together {
+		if n < minTogether || float64(n) < minTogetherShare*float64(edits) || p.touched[id] {
+			continue
+		}
+		if s := p.asOf(id); s != nil {
+			out = append(out, CoChange{Name: s.Package + "." + s.QualifiedName(), Path: s.Path, Line: s.StartLine, Together: n, Edits: edits})
+		}
+	}
+	slices.SortFunc(out, func(a, b CoChange) int {
+		return cmp.Or(cmp.Compare(b.Together, a.Together), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Path, b.Path))
+	})
+	return out[:min(len(out), maxMissing)]
+}
+
+// index lists, once, the symbols each revision up to the cutoff edited,
+// leaving out those it added or deleted, and the symbols the merge request
+// touches.
+func (p *past) index() {
+	if p.edited != nil {
+		return
+	}
+	p.edited, p.touched = map[string][]lineage.ID{}, map[lineage.ID]bool{}
+	for sym := range p.h.All() {
+		for _, e := range p.upTo(sym.Events) {
+			if e.Old != nil && e.New != nil {
+				p.edited[e.SHA] = append(p.edited[e.SHA], sym.ID)
+			}
+		}
+	}
+	for _, c := range p.changes {
+		if c.Old == nil {
+			continue
+		}
+		if sym := p.at(locator{c.Old.Path, c.Old.Key}); sym != nil {
+			p.touched[sym.ID] = true
+		}
+	}
+}
+
+// asOf returns the declaration of symbol id at the merge base, or nil when
+// it did not exist there.
+func (p *past) asOf(id lineage.ID) *ast.Symbol {
+	events := p.upTo(p.h.Symbol(id).Events)
+	if len(events) == 0 {
+		return nil
+	}
+	return events[len(events)-1].New
 }
 
 // find returns the history's symbol for the one c edits, with its events
@@ -295,6 +414,15 @@ func (p *past) find(c semdiff.Change) (*lineage.Symbol, []lineage.Event) {
 	if !ok {
 		return nil, nil
 	}
+	sym := p.at(locator{c.OldPath, key})
+	if sym == nil {
+		return nil, nil
+	}
+	return sym, p.upTo(sym.Events)
+}
+
+// at returns the history's symbol that was at l at the merge base, or nil.
+func (p *past) at(l locator) *lineage.Symbol {
 	if p.then == nil {
 		p.then = map[locator]*lineage.Symbol{}
 		for sym := range p.h.All() {
@@ -305,11 +433,7 @@ func (p *past) find(c semdiff.Change) (*lineage.Symbol, []lineage.Event) {
 			}
 		}
 	}
-	sym := p.then[locator{c.OldPath, key}]
-	if sym == nil {
-		return nil, nil
-	}
-	return sym, p.upTo(sym.Events)
+	return p.then[l]
 }
 
 // upTo returns the events, oldest first, of the revisions up to the cutoff.
@@ -366,7 +490,7 @@ func (p *past) knowledge(sym *lineage.Symbol, events []lineage.Event, s *SymbolH
 		switch {
 		case mine[w.Author]:
 			s.Familiarity += w.W / total
-		case p.model.Departed(w.Author, p.at) && !p.active[p.model.Authors()[w.Author]]:
+		case p.model.Departed(w.Author, p.when) && !p.active[p.model.Authors()[w.Author]]:
 			s.Departed += w.W / total
 		}
 	}

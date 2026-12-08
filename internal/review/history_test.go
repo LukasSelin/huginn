@@ -393,7 +393,7 @@ func TestJudge(t *testing.T) {
 		{"first edit, as every item", SymbolHistory{Known: true, FirstEdit: true}, 1, false, 1, nil},
 		{"first edit, as every item, of what has left", SymbolHistory{Known: true, FirstEdit: true, Departed: 0.9}, 1, false, 1 + departedTerm,
 			[]string{"who knows it has left"}},
-		{"everything", SymbolHistory{Edits: 2, Fixes: 2, Known: true, FirstEdit: true, Departed: 0.9}, 1, true, maxFactor,
+		{"everything", SymbolHistory{Edits: 2, Fixes: 2, Known: true, FirstEdit: true, Departed: 0.9}, 1, true, maxFactor - missingTerm,
 			[]string{"2 of its 2 edits were fixes", "first edit here by its author", "who knows it has left"}},
 	} {
 		h := tc.h
@@ -406,5 +406,97 @@ func TestJudge(t *testing.T) {
 	// ties with it, and knowing little weighs less than never having edited.
 	if fixTerm*3/7 <= firstEditTerm || fixTerm*minFixShare < firstEditTerm || unfamiliarTerm >= firstEditTerm {
 		t.Errorf("terms out of balance: fixes %v, first edit %v, unfamiliar %v", fixTerm, firstEditTerm, unfamiliarTerm)
+	}
+}
+
+// pairSrc is a package whose Encode, Decode and Sum have the given numbers
+// of statements.
+func pairSrc(encode, decode, sum int) string {
+	fn := func(name string, n int) string {
+		return "func " + name + "(n int) int {\n" + strings.Repeat("\tn++\n", n) + "\treturn n\n}\n"
+	}
+	return "package codec\n\n" + fn("Encode", encode) + "\n" + fn("Decode", decode) + "\n" + fn("Sum", sum)
+}
+
+// A symbol that changed with another in most of its edits, and that the
+// merge request leaves alone, is named on the item and lifts it.
+func TestFocusHistoryMissingCoChange(t *testing.T) {
+	r := gittest.New(t)
+	r.Commit("Add codec", map[string]string{"go.mod": "module example.com/codec\n", "codec/codec.go": pairSrc(1, 1, 1)})
+	for i := 2; i <= 4; i++ {
+		r.Commit("Widen the format", map[string]string{"codec/codec.go": pairSrc(i, i, 1)})
+	}
+	r.Commit("Count more", map[string]string{"codec/codec.go": pairSrc(4, 4, 2)})
+	r.Git("checkout", "-q", "-b", "feature")
+	r.Commit("Encode a header", map[string]string{"codec/codec.go": pairSrc(6, 4, 3)})
+
+	rv := reviewWith(t, r, "master")
+	byName := map[string]*SymbolHistory{}
+	for _, f := range rv.Focus {
+		byName[f.Name] = f.History
+	}
+	enc, sum := byName["codec.Encode"], byName["codec.Sum"]
+	if enc == nil || sum == nil {
+		t.Fatalf("focus = %q", focusNames(rv))
+	}
+	want := []CoChange{{Name: "codec.Decode", Path: "codec/codec.go", Line: 11, Together: 3, Edits: 3}}
+	if !slices.Equal(enc.Missing, want) || enc.Factor != 1+missingTerm ||
+		!slices.Equal(enc.Notes, []string{"usually changes with codec.Decode (3 of its 3 edits), untouched here"}) {
+		t.Errorf("Encode = %+v", enc)
+	}
+	// Sum changed once, with nothing: one commit is no habit.
+	if len(sum.Missing) != 0 || sum.Factor != 1 {
+		t.Errorf("Sum = %+v", sum)
+	}
+
+	// Once the merge request edits Decode too, nothing is missing.
+	r.Commit("Decode the header", map[string]string{"codec/codec.go": pairSrc(6, 6, 3)})
+	rv = reviewWith(t, r, "master")
+	for _, f := range rv.Focus {
+		if f.History == nil || len(f.History.Missing) != 0 {
+			t.Errorf("%s = %+v, want nothing missing", f.Name, f.History)
+		}
+	}
+}
+
+// A review limited to a scope still knows what the merge request changed
+// outside it: a partner edited there is not missing.
+func TestFocusHistoryMissingCoChangeScoped(t *testing.T) {
+	fn := func(pkg, name string, n int) string {
+		return "package " + pkg + "\n\nfunc " + name + "(n int) int {\n" + strings.Repeat("\tn++\n", n) + "\treturn n\n}\n"
+	}
+	r := gittest.New(t)
+	r.Commit("Add codec", map[string]string{"go.mod": "module example.com/codec\n", "enc/enc.go": fn("enc", "Encode", 1), "dec/dec.go": fn("dec", "Decode", 1)})
+	for i := 2; i <= 4; i++ {
+		r.Commit("Widen the format", map[string]string{"enc/enc.go": fn("enc", "Encode", i), "dec/dec.go": fn("dec", "Decode", i)})
+	}
+	r.Git("checkout", "-q", "-b", "feature")
+	r.Commit("Encode a header", map[string]string{"enc/enc.go": fn("enc", "Encode", 6)})
+
+	scoped := func() *SymbolHistory {
+		ctx := context.Background()
+		repo, err := git.Open(ctx, r.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := lineage.Build(ctx, repo, lineage.BuildOptions{Options: git.Options{Branch: "master"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rv, err := Build(ctx, repo, Options{Base: "master", Head: "feature", Scope: []string{"enc"}, History: h})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rv.Focus) != 1 || rv.Focus[0].Name != "enc.Encode" || rv.Focus[0].History == nil {
+			t.Fatalf("focus = %+v", rv.Focus)
+		}
+		return rv.Focus[0].History
+	}
+	if h := scoped(); len(h.Missing) != 1 || h.Missing[0].Name != "dec.Decode" || h.Missing[0].Path != "dec/dec.go" {
+		t.Errorf("missing = %+v, want dec.Decode", h.Missing)
+	}
+	r.Commit("Decode the header", map[string]string{"dec/dec.go": fn("dec", "Decode", 6)})
+	if h := scoped(); len(h.Missing) != 0 {
+		t.Errorf("missing = %+v, want none once Decode is edited outside the scope", h.Missing)
 	}
 }

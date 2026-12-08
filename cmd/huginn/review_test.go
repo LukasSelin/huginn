@@ -382,17 +382,18 @@ func TestReviewHistory(t *testing.T) {
 	r.Git("config", "user.name", "Bob")
 	r.Commit("Charge in cents", map[string]string{"billing/billing.go": charge(5)})
 
+	const tests = "tests: no test calls it, and no test of its package changed"
 	const note = "history: 2 of its 2 edits were fixes"
 	const once = "history: the merge request's author wrote none of the indexed commits before it, which follow first parents: " +
 		"every edit is a first edit, so that is not noted on each item and ranks none"
 	if out := runReview(t, "-C", r.Dir); strings.Contains(out, "history") {
 		t.Errorf("review without -history mentions it:\n%s", out)
 	}
-	if out := runReview(t, "-C", r.Dir, "-history"); !strings.Contains(out, "      +2 stmts · nothing calls it\n      "+note+"\n") ||
+	if out := runReview(t, "-C", r.Dir, "-history"); !strings.Contains(out, "      +2 stmts · nothing calls it\n      "+tests+"\n      "+note+"\n") ||
 		!strings.Contains(out, "\nLook here first\n  "+once+"\n  [edit] ") || strings.Contains(out, "first edit here") {
 		t.Errorf("text lacks the history lines, or says first edit on the item:\n%s", out)
 	}
-	if out := runReview(t, "-C", r.Dir, "-history", "-format", "markdown"); !strings.Contains(out, "\n  - "+note+"\n") ||
+	if out := runReview(t, "-C", r.Dir, "-history", "-format", "markdown"); !strings.Contains(out, "\n  - "+tests+"\n  - "+note+"\n") ||
 		!strings.Contains(out, "#### Look here first\n\n"+once+"\n\n- **edit** ") || strings.Contains(out, "first edit here") {
 		t.Errorf("markdown lacks the history lines, or says first edit on the item:\n%s", out)
 	}
