@@ -75,7 +75,7 @@ func (s *SymbolHistory) judge(authors int) {
 	if authors > 1 {
 		who = "its authors"
 	}
-	s.Factor = 1
+	s.Factor, s.Notes = 1, []string{}
 	if s.Fixes >= minFixes && float64(s.Fixes) >= minFixShare*float64(s.Edits) {
 		s.Factor += fixTerm * float64(s.Fixes) / float64(s.Edits)
 		s.Notes = append(s.Notes, fmt.Sprintf("%d of its %s were fixes", s.Fixes, plural(s.Edits, "edit")))
@@ -107,13 +107,16 @@ type past struct {
 	cutoff int       // position of the last revision at or before the merge base
 	at     time.Time // when the merge request was written: its latest commit
 
-	headIndexed bool             // the history holds the merge request's own commits
-	authors     []string         // of the merge request
-	model       *knowledge.Model // fed the events up to cutoff of the symbols asked for
-	before      map[place]string // the key of the symbol declared at a place at the merge base
-	after       map[place]string // and at the head
-	seen        map[lineage.ID]*SymbolHistory
+	authors []string         // of the merge request
+	active  map[string]bool  // who committed in the AwayAfter up to at, past the merge base
+	model   *knowledge.Model // fed the events up to cutoff of the symbols asked for
+	before  map[place]string // the key of the symbol declared at a place at the merge base
+	then    map[locator]*lineage.Symbol
+	seen    map[lineage.ID]*SymbolHistory
 }
+
+// locator is where a symbol is in one revision: its file and key.
+type locator struct{ path, key string }
 
 // place is where a symbol is declared in one tree.
 type place struct {
@@ -135,10 +138,18 @@ func newPast(ctx context.Context, repo *git.Repo, h *lineage.History, rv *Review
 	if err != nil {
 		return nil, err
 	}
+	// The history may end at the merge base, long before the merge request
+	// was written. Who has left is judged as of then all the same, from the
+	// commits since on the target as well as the history's.
+	since, err := repo.Authors(ctx, git.Options{Branch: rv.MergeBase + ".." + rv.Target})
+	if err != nil {
+		return nil, err
+	}
 	p := &past{
 		h: h, cutoff: last, model: knowledge.New(h),
-		before: places(semdiff.TreeBefore(in.Tree, in.Files)), after: places(in.Tree),
-		seen: map[lineage.ID]*SymbolHistory{},
+		before: places(semdiff.TreeBefore(in.Tree, in.Files)),
+		active: map[string]bool{},
+		seen:   map[lineage.ID]*SymbolHistory{},
 	}
 	_, p.at = h.RevisionAt(last)
 	for _, a := range authors {
@@ -147,7 +158,13 @@ func newPast(ctx context.Context, repo *git.Repo, h *lineage.History, rv *Review
 			p.at = a.Last
 		}
 	}
-	_, p.headIndexed = h.Position(rv.HeadHash)
+	for _, a := range append(since, authors...) {
+		for _, t := range a.Times {
+			if !t.After(p.at) && p.at.Sub(t) <= knowledge.AwayAfter {
+				p.active[a.Name] = true
+			}
+		}
+	}
 	return p, nil
 }
 
@@ -213,37 +230,30 @@ func (p *past) of(c semdiff.Change) *SymbolHistory {
 }
 
 // find returns the history's symbol for the one c edits, with its events
-// up to the merge base, or nil when the history has none. The history
-// knows a symbol by where it is at its last revision: where the head has
-// it when the history holds the merge request's commits, where the merge
-// base has it otherwise. Both are tried, the likelier first.
+// up to the merge base, or nil when the history has none. The symbol is
+// looked for where the merge base has it, among the symbols as they were
+// there: the history's later revisions, of the target or of the merge
+// request, may have moved, deleted or replaced it.
 func (p *past) find(c semdiff.Change) (*lineage.Symbol, []lineage.Event) {
-	var tries [2]place
-	if !c.Flags.Has(ast.Deleted) {
-		tries[0] = place{c.Path, c.Line}
+	key, ok := p.before[place{c.OldPath, c.OldLine}]
+	if !ok {
+		return nil, nil
 	}
-	if c.OldPath != "" {
-		tries[1] = place{c.OldPath, c.OldLine}
-	}
-	keys := [2]map[place]string{p.after, p.before}
-	order := []int{1, 0}
-	if p.headIndexed {
-		order = []int{0, 1}
-	}
-	for _, i := range order {
-		key, ok := keys[i][tries[i]]
-		if !ok {
-			continue
-		}
-		sym := p.h.Lookup(tries[i].path, key)
-		if sym == nil {
-			continue
-		}
-		if events := p.upTo(sym.Events); len(events) > 0 {
-			return sym, events
+	if p.then == nil {
+		p.then = map[locator]*lineage.Symbol{}
+		for sym := range p.h.All() {
+			if events := p.upTo(sym.Events); len(events) > 0 {
+				if s := events[len(events)-1].New; s != nil {
+					p.then[locator{s.Path, s.Key}] = sym
+				}
+			}
 		}
 	}
-	return nil, nil
+	sym := p.then[locator{c.OldPath, key}]
+	if sym == nil {
+		return nil, nil
+	}
+	return sym, p.upTo(sym.Events)
 }
 
 // upTo returns the events, oldest first, of the revisions up to the cutoff.
@@ -264,7 +274,8 @@ func (p *past) fixed(e lineage.Event) bool {
 }
 
 // knowledge sets on s who knows sym after events: the share of the merge
-// request's authors, the share of those who had left when it was written,
+// request's authors, the share of those who had left when it was written
+// (who had not committed for knowledge.AwayAfter, here or on the target),
 // and whether this is the authors' first edit of it. It leaves s alone when
 // the merge request has no authors or nobody is known to know the symbol.
 func (p *past) knowledge(sym *lineage.Symbol, events []lineage.Event, s *SymbolHistory) {
@@ -299,7 +310,7 @@ func (p *past) knowledge(sym *lineage.Symbol, events []lineage.Event, s *SymbolH
 		switch {
 		case mine[w.Author]:
 			s.Familiarity += w.W / total
-		case p.model.Departed(w.Author, p.at):
+		case p.model.Departed(w.Author, p.at) && !p.active[p.model.Authors()[w.Author]]:
 			s.Departed += w.W / total
 		}
 	}

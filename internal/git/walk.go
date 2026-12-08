@@ -615,8 +615,9 @@ func diffPackages(pkgs map[string]*pkgFiles) []ast.Change {
 
 // Author is who wrote some of the commits of a walk.
 type Author struct {
-	Name string    // after .mailmap
-	Last time.Time // the author time of their latest commit among them
+	Name  string      // after .mailmap
+	Last  time.Time   // the author time of their latest commit among them
+	Times []time.Time // the author times of all their commits among them, in the order Walk visits them
 }
 
 // Authors returns the authors of the commits Walk would visit with opts,
@@ -644,6 +645,7 @@ func (r *Repo) Authors(ctx context.Context, opts Options) ([]Author, error) {
 		if t.After(authors[i].Last) {
 			authors[i].Last = t
 		}
+		authors[i].Times = append(authors[i].Times, t)
 	}
 	return authors, nil
 }

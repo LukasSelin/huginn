@@ -554,8 +554,11 @@ The history is read as it was before the merge request: only commits up
 to the merge base count, so a fix among the merge request's own commits
 does not make its symbols fix-prone, and its authors, those of its
 commits other than merges, do not know a symbol from the change under
-review. A symbol the history does not know, new code, and a review
-without `-history` get no such line and keep their place.
+review. Who has left is the one exception: it is judged as of the merge
+request's latest commit, so someone who stopped at the merge base but
+still commits to the target, or to the merge request, has not left. A
+symbol the history does not know, new code, and a review without
+`-history` get no such line and keep their place.
 
 The history moves an item only among the items of its kind, by
 multiplying the weight that orders them, size times reach, by a factor
@@ -573,7 +576,8 @@ ordered by weight, so the history is shown on them without moving them.
 `-format json` gives each item's counts under `History`: `Edits` and
 `Fixes`, `Known` (whether the history tells who knows the symbol),
 `Familiarity` and `Departed` (shares from 0 to 1), `FirstEdit`, `Factor`
-and `Notes`, also for a symbol whose history moves nothing; an item
+and `Notes`, also for a symbol whose history moves nothing (its `Notes`
+are then `[]`); an item
 without a history has no such field (`/api/review` has them in lower
 camel case under `history`).
 

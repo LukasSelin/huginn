@@ -141,6 +141,11 @@ func TestFocusHistoryFamiliar(t *testing.T) {
 	if h.Edits != 1 || h.Fixes != 1 || !h.Known || h.FirstEdit || h.Familiarity != 1 || h.Factor != 1 || len(h.Notes) != 0 {
 		t.Errorf("Charge = %+v, want a familiar author and nothing to say", h)
 	}
+	// Nothing to say is said as no notes, not as none known, in JSON as on
+	// the review page.
+	if js, err := json.Marshal(h); err != nil || !bytes.Contains(js, []byte(`"Notes":[]`)) {
+		t.Errorf("JSON = %s (%v), want empty notes", js, err)
+	}
 }
 
 // When the one who wrote a symbol has not committed for half a year, the
@@ -158,6 +163,84 @@ func TestFocusHistoryDeparted(t *testing.T) {
 		}
 		if h != nil && h.Factor != maxFactor-fixTerm/3 {
 			t.Errorf("indexed %s: factor = %v", indexed, h.Factor)
+		}
+	}
+}
+
+// Who still commits to the target has not left, though the history up to
+// the merge base last saw them half a year before the merge request: what
+// they did since on the target counts, whether the index ends at the merge
+// base, at the target or at the head.
+func TestFocusHistoryStaleBranch(t *testing.T) {
+	r := historyRepo(t)
+	base := r.Git("rev-parse", "HEAD")
+	r.Git("branch", "feature")
+	r.Days += 200
+	r.Commit("Add a README", map[string]string{"README": "shop\n"})
+	r.Days += 30
+	r.Commit("Expand the README", map[string]string{"README": "the shop\n"})
+	r.Days += 4
+	r.Git("checkout", "-q", "feature")
+	r.Git("config", "user.name", "Bob")
+	r.Git("config", "user.email", "bob@example.com")
+	r.Commit("Charge in cents", map[string]string{"billing/billing.go": billingSrc(9, 1)})
+
+	for _, indexed := range []string{base, "master", "feature"} {
+		rv := reviewWith(t, r, indexed)
+		if len(rv.Focus) != 1 || rv.Focus[0].History == nil {
+			t.Fatalf("indexed %.7s: focus = %+v", indexed, rv.Focus)
+		}
+		h := rv.Focus[0].History
+		if h.Departed != 0 || !slices.Equal(h.Notes, []string{"2 of its 3 edits were fixes", "first edit here by its author"}) {
+			t.Errorf("indexed %.7s: Charge = %+v", indexed, h)
+		}
+	}
+}
+
+// The target may move a symbol after the merge base: the history knows it
+// by where it was then, whether the index holds the move or not.
+func TestFocusHistoryMovedOnTarget(t *testing.T) {
+	r := historyRepo(t)
+	asBob(r)
+	r.Git("checkout", "-q", "master")
+	r.Git("config", "user.name", "Ada")
+	r.Git("config", "user.email", "ada@example.com")
+	r.Git("mv", "billing/billing.go", "billing/charge.go")
+	r.Commit("Rename billing.go", nil)
+	for _, indexed := range []string{"master", "feature"} {
+		rv := reviewWith(t, r, indexed)
+		if got := focusNames(rv); !slices.Equal(got, []string{"billing.Charge", "billing.Refund"}) {
+			t.Fatalf("indexed %s: focus = %q", indexed, got)
+		}
+		charge, refund := rv.Focus[0].History, rv.Focus[1].History
+		if charge == nil || refund == nil || charge.Edits != 3 || charge.Fixes != 2 || !refund.FirstEdit {
+			t.Errorf("indexed %s: histories %+v, %+v", indexed, charge, refund)
+		}
+	}
+}
+
+// A symbol the merge request deletes keeps the history it had before,
+// whether the index holds the deletion or not.
+func TestFocusHistoryDeleted(t *testing.T) {
+	r := historyRepo(t)
+	r.Git("checkout", "-q", "-b", "feature")
+	r.Git("config", "user.name", "Bob")
+	r.Git("config", "user.email", "bob@example.com")
+	r.Commit("Drop Charge", map[string]string{
+		"billing/billing.go": "package billing\n\nfunc Refund(n int) int {\n\tn++\n\treturn n\n}\n",
+		"web/web.go":         "package web\n\nimport \"example.com/shop/billing\"\n\nfunc Serve() { billing.Refund(2) }\n",
+	})
+	for _, indexed := range []string{"master", "feature"} {
+		rv := reviewWith(t, r, indexed)
+		var h *SymbolHistory
+		for _, f := range rv.Focus {
+			if f.Name == "billing.Charge" {
+				h = f.History
+			}
+		}
+		if h == nil || h.Edits != 3 || h.Fixes != 2 ||
+			!slices.Equal(h.Notes, []string{"2 of its 3 edits were fixes", "first edit here by its author"}) {
+			t.Errorf("indexed %s: Charge = %+v in %+v", indexed, h, rv.Focus)
 		}
 	}
 }
