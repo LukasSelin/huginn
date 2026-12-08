@@ -127,7 +127,7 @@ The UI is backed by a small JSON API:
 | `GET /api/layers?step=commit\|week\|month` | every frame's live packages with their layer, and the references between them, marking those that run within a cycle; packages carry the journey's map layout |
 | `GET /api/affinity/types?months=n` | the struct types with methods, ranked by how much they seem to do, with edits counted over the last `n` months (12; 0 for all history) |
 | `GET /api/affinity?type=id\|name=dir.Type&months=n` | one type's affinity report, as `huginn affinity -json` prints it: the matrix, blocks, findings, change coupling, clients, names, suggested order and disagreements |
-| `GET /api/review?head=rev&base=rev&path=dir` | a merge request's review, as `huginn review` reports it, with what to look at first under `focus`: `head` defaults to `HEAD`, `base` to the remote's default branch, and `path`, repeated, limits it to folders; works while indexing. With `caps=1`, and capslock on `PATH`, it also traces what the change reaches outside the process, under each item's `capabilities`, with the call the first of them leaves the changed code by under `exit` (items leaving by the same call come one after another), where the group's paths meet under `through`, and on each capability `leavesChange` and `leaves`, the steps of its path leaving the changed code and the repository's, and `throughAt`, the step passing where they meet, and says so in `traced`. Once the history is indexed, each item editing existing code has under `history` what the history says of its symbol before the change: `edits` and `fixes`, `known`, `familiarity`, `departed` and `firstEdit`, the `factor` it multiplies the item's rank by and the `notes` saying why. The page's other views come as `paths` (what each edit does to its function's paths), `parts` (the changed functions split into parts to read one at a time) and `layers` (the packages the change touches on the layers of the whole codebase) |
+| `GET /api/review?head=rev&base=rev&path=dir` | a merge request's review, as `huginn review` reports it, with what to look at first under `focus`: `head` defaults to `HEAD`, `base` to the remote's default branch, and `path`, repeated, limits it to folders; works while indexing. With `caps=1`, and capslock on `PATH`, it also traces what the change reaches outside the process, under each item's `capabilities`, with the call the first of them leaves the changed code by under `exit` (items leaving by the same call come one after another), where the group's paths meet under `through`, and on each capability `leavesChange` and `leaves`, the steps of its path leaving the changed code and the repository's, and `throughAt`, the step passing where they meet, and says so in `traced`. Once the history is indexed, each item editing existing code has under `history` what the history says of its symbol before the change: `edits` and `fixes`, `known`, `familiarity`, `departed` and `firstEdit`, the `factor` it multiplies the item's rank by and the `notes` saying why; what it says of the review as a whole, that every edit is its author's first, is under `historyNote`. The page's other views come as `paths` (what each edit does to its function's paths), `parts` (the changed functions split into parts to read one at a time) and `layers` (the packages the change touches on the layers of the whole codebase) |
 | `GET /api/review/options?head=rev` | what the review page offers to pick from: the branch checked out, the default target, every branch, and the directories holding Go code at `head` |
 
 ### `huginn silos`
@@ -544,10 +544,11 @@ Look here first
   [edit] billing.Charge  billing/billing.go:3
       1 new path: if cents < 0
       +5 stmts · cyclomatic 3 → 4 · called by web.Serve
-      history: 3 of its 7 edits were fixes · first edit here by its author
+      history: 3 of its 7 edits were fixes
   [edit] billing.Refund  billing/billing.go:21
       paths unchanged
       +6 stmts · called by web.Serve
+      history: first edit here by its author
 ```
 
 The history is read as it was before the merge request: only commits up
@@ -562,24 +563,51 @@ symbol the history does not know, new code, and a review without
 
 The history moves an item only among the items of its kind, by
 multiplying the weight that orders them, size times reach, by a factor
-between 1 and 2, so a much larger edit still comes first:
+between 1 and 1.825, so a much larger edit still comes first:
 
 | the history says | the item says | adds to the factor |
 | --- | --- | --- |
-| at least 2 fixes, and at least a quarter of its edits | `3 of its 7 edits were fixes` | half the share of fixes: up to 0.5 |
-| none of the authors edited the symbol before | `first edit here by its author` | 0.3 |
-| otherwise, the authors hold under 20% of the knowledge of it | `its author knows 12% of it` | 0.15 |
+| at least 2 fixes, and at least a quarter of its edits | `3 of its 7 edits were fixes` | half the share of fixes: 0.125 to 0.5 |
+| none of the authors edited the symbol before, though they edited another the change edits | `first edit here by its author` | 0.125 |
+| otherwise, the authors hold under 20% of the knowledge of it | `its author knows 12% of it` | 0.0625 |
 | people who have left hold over half of the knowledge of it | `who knows it has left` | 0.2 |
 
-One fix says little, so it says nothing. Breaking API changes are not
+One fix says little, so it says nothing. That a symbol was often fixed is
+a fact about the code, and that its author is new to it one about who the
+index saw, so a first edit weighs what the weakest fix-proneness that
+counts does: the 3 fixes in 7 edits above add 0.21, and come before a
+first edit of the same size and reach. Breaking API changes are not
 ordered by weight, so the history is shown on them without moving them.
+
+A first edit is noted on an item only when it tells the items apart: when
+the authors edited some of the symbols before and not others. When every
+edit of a symbol the history knows is their first, the note would be the
+same on each and rank none, so no item has it or moves by it, and the
+review says it once, at the top of *Look here first*. Most often the
+authors wrote none of the indexed commits, as on a repository that merges
+pull requests with merge commits, where the index, following first
+parents, sees only who merged:
+
+```
+Look here first
+  history: the merge request's author wrote none of the indexed commits before it, which follow first parents: every edit is a first edit, so that is not noted on each item and ranks none
+  [edit] billing.Charge  billing/billing.go:3
+```
+
+An author the index does know, but who edited none of these symbols
+before, gets `the merge request's author edited none of these symbols
+before: …` instead. What the other lines say, the fixes and who has left,
+is still said on each item.
+
 `-format json` gives each item's counts under `History`: `Edits` and
 `Fixes`, `Known` (whether the history tells who knows the symbol),
 `Familiarity` and `Departed` (shares from 0 to 1), `FirstEdit`, `Factor`
 and `Notes`, also for a symbol whose history moves nothing (its `Notes`
 are then `[]`); an item
 without a history has no such field (`/api/review` has them in lower
-camel case under `history`).
+camel case under `history`). `FirstEdit` is true of an item also when the
+review says it once: that line is under `HistoryNote` at the top level
+(`historyNote` in `/api/review`), absent when there is none.
 
 `-history` indexes the commits up to the merge base, first parents only,
 as [`huginn symbols`](#huginn-symbols) indexes a branch, and keeps what it walks in
@@ -626,7 +654,8 @@ top of *Look here first* when capslock is done; what it traced is kept, so
 a merge base many reviews share is traced once. A review asked for once
 the history is indexed also says, on each edit of existing code the
 history moved, why (see [What the history says](#what-the-history-says));
-the line's tooltip has the counts. Under it, a diagram lays the packages out
+the line's tooltip has the counts, and what the history says of the review
+as a whole is at the top of the list. Under it, a diagram lays the packages out
 in three columns: in the middle what changed (with folders, the packages in
 them), on the left the packages that call into it, and on the right those
 it uses. Its lines are the calls into what changed, weighted by call sites,

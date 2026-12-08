@@ -67,6 +67,13 @@ type Review struct {
 	// change does that its diff does not show.
 	Focus []Focus
 
+	// HistoryNote, with an indexed history, is what it says of the merge
+	// request as a whole rather than of one item: that every symbol it
+	// edits is a first edit by its authors, as when none of them wrote an
+	// indexed commit, so that is not noted on each item and moves none. It
+	// is empty when the history tells the items apart, and without one.
+	HistoryNote string `json:",omitempty"`
+
 	// Paths are what the change does to the paths through each production
 	// function it adds or whose body it edits, in the order of the
 	// report's changes.
@@ -155,7 +162,7 @@ func Build(ctx context.Context, repo *git.Repo, opts Options) (*Review, error) {
 	if err != nil {
 		return nil, err
 	}
-	rv.Focus = focus(rv.Report, rv.Types, caps, before)
+	rv.Focus, rv.HistoryNote = focus(rv.Report, rv.Types, caps, before)
 	rv.Paths = paths(rv.Report, rg.Files)
 	rv.Parts = parts(rv.Report)
 	rv.Layers = layersOf(rv.Report, semdiff.TreeBefore(in.Tree, in.Files), in.Tree, semdiff.PackagePaths(in.GoMod))

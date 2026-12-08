@@ -169,10 +169,12 @@ func (f Focus) MarshalJSON() ([]byte, error) {
 // With p, the history before the change, an edit of a symbol that was
 // often fixed, that its author does not know or that those who knew have
 // left counts for more among the items of its kind, up to maxFactor times,
-// and says so (see SymbolHistory).
-func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *past) []Focus {
+// and says so (see SymbolHistory). What the history says of the review as
+// a whole, in place of each item, is returned as the note.
+func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *past) (out []Focus, note string) {
 	var external, breaking, behavior []Focus
 	weights := map[int]float64{}
+	histories := map[int]*SymbolHistory{}
 	for i, c := range r.Changes {
 		var f Focus
 		switch {
@@ -188,7 +190,7 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 			continue
 		}
 		f.History = p.of(c)
-		weights[i] = weight(c, f.Reaches) * f.History.factor()
+		weights[i], histories[i] = weight(c, f.Reaches), f.History
 		switch {
 		case len(caps[i]) > 0:
 			f.Kind, f.Capabilities = FocusExternal, caps[i]
@@ -199,6 +201,10 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 			behavior = append(behavior, f)
 		}
 	}
+	note = p.judge()
+	for i, h := range histories {
+		weights[i] *= h.factor()
+	}
 	byWeight := func(a, b Focus) int { return cmp.Compare(weights[b.Change], weights[a.Change]) }
 	slices.SortStableFunc(behavior, byWeight)
 	slices.SortStableFunc(external, func(a, b Focus) int {
@@ -207,7 +213,7 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 
 	external = byExit(external)
 	meet(external)
-	out := append(external, breaking...)
+	out = append(external, breaking...)
 	out = append(out, behavior...)
 	out = append(out, dependencies(r.Relations)...)
 	for _, t := range types {
@@ -217,7 +223,7 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 			}
 		}
 	}
-	return out
+	return out, note
 }
 
 // byExit moves up next to each item the later ones sharing its exit,

@@ -470,9 +470,12 @@ func at(f review.Focus) string {
 }
 
 // focus prints what to look at first: what the change does that its diff
-// does not show.
+// does not show, after what the history says of the review as a whole.
 func (p *printer) focus(rv *review.Review) {
 	p.printf("\nLook here first\n")
+	if rv.HistoryNote != "" {
+		p.printf("  history: %s\n", rv.HistoryNote)
+	}
 	shown, moreOutside, moreEdits := shownFocus(rv.Focus)
 	if len(shown) == 0 {
 		p.printf("  %s\n", noFocus)

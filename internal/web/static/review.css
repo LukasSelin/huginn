@@ -64,7 +64,7 @@ code, .code { font-family: 'JetBrains Mono', monospace; font-size: 12px; overflo
 .look-reach { color: var(--muted); }
 .look-reach code { color: var(--text-2); }
 .look-history { color: var(--signature); }
-.look-history .tag { margin: 0 6px 0 0; }
+.look-history .tag, .look-history-note .tag { margin: 0 6px 0 0; }
 .look-empty { padding: 2px 0; }
 /* A path out of the process: where it goes, whether the change makes it,
    the calls that lead there and where the call leaving the code is. */

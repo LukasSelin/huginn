@@ -168,4 +168,38 @@ func TestReviewAPIHistory(t *testing.T) {
 	if h == nil || h.Edits != 0 || !h.Known || h.FirstEdit || h.Familiarity != 1 || h.Factor != 1 || h.Notes == nil || len(h.Notes) != 0 {
 		t.Errorf("history of store.Open = %+v", h)
 	}
+	if rv.HistoryNote != "" {
+		t.Errorf("history note = %q, want none", rv.HistoryNote)
+	}
+}
+
+// An author who wrote none of the indexed commits before the merge request
+// edits everything for the first time: the review says so once, under
+// historyNote, and the item neither says it nor moves by it.
+func TestReviewAPIHistoryUnknownAuthor(t *testing.T) {
+	hs := newHistory(t)
+	hs.repo.git("config", "user.name", "Bob")
+	hs.repo.git("config", "user.email", "bob@example.com")
+	head := hs.repo.commit("Open read-only by default", map[string]string{
+		"store/store.go": strings.Replace(storeV2, "if readOnly {", "if !readOnly {", 1),
+	})
+	_, ts := hs.server(t, true)
+	var rv struct {
+		HistoryNote string      `json:"historyNote"`
+		Focus       []focusJSON `json:"focus"`
+	}
+	if code := get(t, ts, "/api/review?head="+head+"&base="+hs.last, &rv); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	note, focus := rv.HistoryNote, rv.Focus
+	if !strings.HasPrefix(note, "the merge request's author wrote none of the indexed commits before it, which follow first parents") {
+		t.Errorf("historyNote = %q", note)
+	}
+	if len(focus) == 0 || focus[0].Name != "store.Open" {
+		t.Fatalf("focus = %+v", focus)
+	}
+	h := focus[0].History
+	if h == nil || !h.Known || !h.FirstEdit || h.Factor != 1 || h.Notes == nil || len(h.Notes) != 0 {
+		t.Errorf("history of store.Open = %+v", h)
+	}
 }

@@ -75,9 +75,12 @@ func (m *markdown) types(ts []review.TypeReview) {
 }
 
 // focus lists what to look at first, what reaches outside the process
-// first.
+// first, after what the history says of the review as a whole.
 func (m *markdown) focus(rv *review.Review) {
 	m.printf("\n#### Look here first\n\n")
+	if rv.HistoryNote != "" {
+		m.printf("history: %s\n\n", rv.HistoryNote)
+	}
 	shown, moreOutside, moreEdits := shownFocus(rv.Focus)
 	if len(shown) == 0 {
 		m.printf("Nothing beyond new code: no existing code is edited and no import between packages starts.\n")

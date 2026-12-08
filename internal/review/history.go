@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,7 +38,10 @@ type SymbolHistory struct {
 	// Factor is what the history multiplies the item's rank by among the
 	// items of its kind, from 1, where it says nothing, to maxFactor.
 	// Notes say why it is above 1, one note for each reason: "3 of its 7
-	// edits were fixes", "first edit here by its author".
+	// edits were fixes", "first edit here by its author". A first edit
+	// counts and is noted only when it sets the item apart: when it is the
+	// authors' first edit of every symbol the review knows, the review
+	// says so once (see Review.HistoryNote).
 	Factor float64
 	Notes  []string
 }
@@ -48,14 +52,24 @@ type SymbolHistory struct {
 // knowledge of it; and the knowledge has left when those who departed hold
 // more than half of it. The terms add up, so the factor stays between 1
 // and maxFactor and size and reach still decide most of the order.
+//
+// That a symbol was often fixed is a fact about the code; that its author
+// has not edited it before is one about the index, which sees one author
+// for each first-parent commit. So a first edit weighs no more than the
+// weakest fix-proneness that counts, fixTerm × minFixShare: any symbol
+// noted as fix-prone at least ties with it, and one fixed in 3 of its 7
+// edits (0.21) clearly passes it (0.125). An author who has edited the
+// symbol but knows little of it is half as far from it as one who never
+// did. Those who know it having left weighs the most after the fixes,
+// since nobody is there to ask.
 const (
 	minFixes    = 2
 	minFixShare = 0.25
 	unfamiliar  = 0.2
 
 	fixTerm        = 0.5 // times the share of fixes
-	firstEditTerm  = 0.3
-	unfamiliarTerm = 0.15
+	firstEditTerm  = fixTerm * minFixShare
+	unfamiliarTerm = firstEditTerm / 2
 	departedTerm   = 0.2
 	maxFactor      = 1 + fixTerm + firstEditTerm + departedTerm
 )
@@ -69,8 +83,9 @@ func (s *SymbolHistory) factor() float64 {
 }
 
 // judge sets the factor and the notes from what was counted, for a merge
-// request with the given number of authors.
-func (s *SymbolHistory) judge(authors int) {
+// request with the given number of authors. firstEdits says a first edit
+// sets an item apart from the others of the review, and so counts.
+func (s *SymbolHistory) judge(authors int, firstEdits bool) {
 	who := "its author"
 	if authors > 1 {
 		who = "its authors"
@@ -84,9 +99,10 @@ func (s *SymbolHistory) judge(authors int) {
 		return
 	}
 	switch {
-	case s.FirstEdit:
+	case s.FirstEdit && firstEdits:
 		s.Factor += firstEditTerm
 		s.Notes = append(s.Notes, "first edit here by "+who)
+	case s.FirstEdit:
 	case s.Familiarity < unfamiliar:
 		s.Factor += unfamiliarTerm
 		knows := "knows"
@@ -99,6 +115,46 @@ func (s *SymbolHistory) judge(authors int) {
 		s.Factor += departedTerm
 		s.Notes = append(s.Notes, "who knows it has left")
 	}
+}
+
+// judge sets the factor and the notes of every history that was asked
+// for, once all were. A first edit counts only if it tells the review's
+// items apart: if the authors edited some of the symbols before and not
+// others. When every one is their first edit, judge returns what the
+// review says of that once, in place of each item (see
+// Review.HistoryNote), and why when it can: an author who wrote none of
+// the commits the history holds up to the merge base is new to every
+// symbol there is. Otherwise it returns "".
+func (p *past) judge() string {
+	if p == nil {
+		return ""
+	}
+	first, edited := 0, 0
+	for _, s := range p.seen {
+		switch {
+		case s.Known && s.FirstEdit:
+			first++
+		case s.Known:
+			edited++
+		}
+	}
+	for _, s := range p.seen {
+		s.judge(len(p.authors), first > 0 && edited > 0)
+	}
+	if first == 0 || edited > 0 {
+		return ""
+	}
+	who := "the merge request's author"
+	if len(p.authors) > 1 {
+		who += "s"
+	}
+	const once = ": every edit is a first edit, so that is not noted on each item and ranks none"
+	for i := 0; i <= p.cutoff; i++ {
+		if slices.Contains(p.authors, p.h.AuthorAt(i)) {
+			return who + " edited none of these symbols before" + once
+		}
+	}
+	return who + " wrote none of the indexed commits before it, which follow first parents" + once
 }
 
 // past reads the indexed history as it was at the merge base of a review.
@@ -201,7 +257,8 @@ func places(files []*ast.File) map[place]string {
 }
 
 // of returns what the history says of the symbol c edits, or nil: for new
-// code, for a symbol the history does not know, and without a history.
+// code, for a symbol the history does not know, and without a history. Its
+// factor and notes are set by judge, once every symbol was asked for.
 func (p *past) of(c semdiff.Change) *SymbolHistory {
 	if p == nil || c.Flags.Has(ast.Added) {
 		return nil
@@ -224,7 +281,6 @@ func (p *past) of(c semdiff.Change) *SymbolHistory {
 		}
 	}
 	p.knowledge(sym, events, s)
-	s.judge(len(p.authors))
 	p.seen[sym.ID] = s
 	return s
 }

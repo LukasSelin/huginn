@@ -24,12 +24,17 @@ type reviewJSON struct {
 	Module    string   `json:"module"` // to shorten import paths with
 
 	reportJSON
-	Relations relationsJSON     `json:"relations"`
-	Types     []typeJSON        `json:"types"`
-	Focus     []focusJSON       `json:"focus"`
-	Paths     []pathsJSON       `json:"paths"`
-	Parts     []partJSON        `json:"parts"`
-	Layers    *changeLayersJSON `json:"layers"`
+	Relations relationsJSON `json:"relations"`
+	Types     []typeJSON    `json:"types"`
+	Focus     []focusJSON   `json:"focus"`
+
+	// HistoryNote is what the history says of the review as a whole, in
+	// place of each item, as review.Review.HistoryNote has it.
+	HistoryNote string `json:"historyNote,omitempty"`
+
+	Paths  []pathsJSON       `json:"paths"`
+	Parts  []partJSON        `json:"parts"`
+	Layers *changeLayersJSON `json:"layers"`
 
 	// Indexed says the history was indexed, so the types' change coupling
 	// was looked for.
@@ -315,11 +320,12 @@ func newReviewJSON(rv *review.Review) *reviewJSON {
 			AddedRefs:    refsJSON(rel.AddedRefs),
 			RemovedRefs:  refsJSON(rel.RemovedRefs),
 		},
-		Types:  typesJSON(rv.Types),
-		Focus:  focusesJSON(rv.Focus),
-		Paths:  pathsListJSON(rv.Paths),
-		Parts:  partsJSON(rv.Parts),
-		Layers: changeLayersOf(rv.Layers),
+		Types:       typesJSON(rv.Types),
+		Focus:       focusesJSON(rv.Focus),
+		HistoryNote: rv.HistoryNote,
+		Paths:       pathsListJSON(rv.Paths),
+		Parts:       partsJSON(rv.Parts),
+		Layers:      changeLayersOf(rv.Layers),
 	}
 }
 

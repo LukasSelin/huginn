@@ -220,14 +220,18 @@ const LOOK_KIND = {
 // touches. The code reaching outside that leaves the changed code by
 // the same call is listed under it. Past the first few, the edits and the
 // code reaching outside fold away. Above them it says whether capslock is
-// still tracing, and below them what it found when it found nothing, or
-// how to have it.
+// still tracing and what the history says of the review as a whole (see
+// review.Review.HistoryNote), and below them what capslock found when it
+// found nothing, or how to have it.
 function look() {
   const rv = state.rv, fs = rv.focus || [];
   const items = [];
   if (state.tracing) {
     items.push(h('li', { class: 'look-note look-tracing muted small', role: 'status' },
       h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Tracing with capslock which changes reach the network, files or other programs…'));
+  }
+  if (rv.historyNote) {
+    items.push(h('li', { class: 'look-note look-history-note muted small' }, h('span', { class: 'tag' }, 'history'), rv.historyNote));
   }
   const all = state.showAll.has('look');
   const shown = { external: 0, behavior: 0 }, hidden = { external: 0, behavior: 0 };
