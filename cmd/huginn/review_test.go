@@ -362,3 +362,44 @@ func TestOpenScoped(t *testing.T) {
 		t.Errorf("folder above the repository: err = %v", err)
 	}
 }
+
+// With -history, an edit of a symbol that was fixed before says so in
+// every format, and without it the review says nothing of the history.
+func TestReviewHistory(t *testing.T) {
+	charge := func(n int) string {
+		return "package billing\n\nfunc Charge(n int) int {\n" + strings.Repeat("\tn++\n", n) + "\treturn n\n}\n"
+	}
+	r := gittest.New(t)
+	for _, v := range []string{"CI_MERGE_REQUEST_DIFF_BASE_SHA", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "GITHUB_BASE_REF"} {
+		t.Setenv(v, "")
+	}
+	r.Commit("Add billing", map[string]string{"go.mod": "module example.com/shop\n", "billing/billing.go": charge(1)})
+	r.Commit("Fix rounding", map[string]string{"billing/billing.go": charge(2)})
+	r.Commit("Fix negative amounts", map[string]string{"billing/billing.go": charge(3)})
+	r.Git("checkout", "-q", "-b", "feature")
+	r.Git("config", "user.name", "Bob")
+	r.Commit("Charge in cents", map[string]string{"billing/billing.go": charge(5)})
+
+	const note = "history: 2 of its 2 edits were fixes · first edit here by its author"
+	if out := runReview(t, "-C", r.Dir); strings.Contains(out, "history") {
+		t.Errorf("review without -history mentions it:\n%s", out)
+	}
+	if out := runReview(t, "-C", r.Dir, "-history"); !strings.Contains(out, "      +2 stmts · nothing calls it\n      "+note+"\n") {
+		t.Errorf("text lacks the history line:\n%s", out)
+	}
+	if out := runReview(t, "-C", r.Dir, "-history", "-format", "markdown"); !strings.Contains(out, "\n  - "+note+"\n") {
+		t.Errorf("markdown lacks the history line:\n%s", out)
+	}
+	var rv struct {
+		Focus []struct{ History *review.SymbolHistory }
+	}
+	if err := json.Unmarshal([]byte(runReview(t, "-C", r.Dir, "-history", "-format", "json")), &rv); err != nil {
+		t.Fatal(err)
+	}
+	if len(rv.Focus) != 1 || rv.Focus[0].History == nil || rv.Focus[0].History.Fixes != 2 || rv.Focus[0].History.Factor <= 1 {
+		t.Errorf("JSON focus = %+v", rv.Focus)
+	}
+	if out := runReview(t, "-C", r.Dir, "-format", "json"); strings.Contains(out, `"History"`) {
+		t.Errorf("JSON without -history has a History field")
+	}
+}

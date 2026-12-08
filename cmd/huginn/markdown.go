@@ -123,6 +123,9 @@ func (m *markdown) focusItem(rv *review.Review, f review.Focus, in string, group
 		verdict = mdText(ps.Verdict) + " — "
 	}
 	m.printf("%s- %s%s: %s%s\n", in, name, where, verdict, focusDetail(f, rv.Report, codeName))
+	if hist := historyText(f); hist != "" {
+		m.printf("%s  - %s\n", in, hist)
+	}
 	for _, c := range f.Capabilities {
 		text, loc := capabilityText(f, c, codeName, grouped)
 		if loc != "" {

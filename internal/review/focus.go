@@ -86,6 +86,12 @@ type Focus struct {
 	// process, those the change makes first.
 	Capabilities []Capability
 
+	// History, with an indexed history, is what it says of the symbol an
+	// item edits, as it was before the merge request, and how that moves
+	// the item among those of its kind. It is nil for new code, for a
+	// symbol the history does not know and without a history.
+	History *SymbolHistory `json:",omitempty"`
+
 	// Through, for a FocusExternal item listed with others leaving the
 	// changed code by the same call, names the function where their paths
 	// meet (see meet), with no Path or Line; it is zero for an item listed
@@ -159,7 +165,12 @@ func (f Focus) MarshalJSON() ([]byte, error) {
 // then the rest, each the largest edit reaching the most callers first;
 // and the items leaving the changed code by the same call come
 // together, where the first of them is.
-func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability) []Focus {
+//
+// With p, the history before the change, an edit of a symbol that was
+// often fixed, that its author does not know or that those who knew have
+// left counts for more among the items of its kind, up to maxFactor times,
+// and says so (see SymbolHistory).
+func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *past) []Focus {
 	var external, breaking, behavior []Focus
 	weights := map[int]float64{}
 	for i, c := range r.Changes {
@@ -176,7 +187,8 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability) []F
 		default:
 			continue
 		}
-		weights[i] = weight(c, f.Reaches)
+		f.History = p.of(c)
+		weights[i] = weight(c, f.Reaches) * f.History.factor()
 		switch {
 		case len(caps[i]) > 0:
 			f.Kind, f.Capabilities = FocusExternal, caps[i]

@@ -347,6 +347,7 @@ function lookBody(f, grouped) {
     p ? verdictLine(p, 'look-verdict') : null,
     h('div', { class: 'look-what' }, f.what, f.why ? h('span', { class: 'why' }, ` · ${f.why}`) : null),
     reachLine(f, ch),
+    historyLine(f),
     ...(f.capabilities || []).map((c) => capabilityLine(f, c, grouped)),
   ];
 }
@@ -403,6 +404,22 @@ function reachLine(f, ch) {
   }
   if (f.tests) parts.push(`${f.tests.toLocaleString()} in tests`);
   return h('div', { class: 'look-reach small' }, ...parts.flatMap((p, i) => [i ? ' · ' : '', p]));
+}
+
+// historyLine says why the history before the change moved an item among
+// those of its kind, as review.SymbolHistory notes it: "3 of its 7 edits
+// were fixes · first edit here by its author". The counts behind the notes
+// are in its title.
+function historyLine(f) {
+  const hs = f.history;
+  if (!hs || !hs.notes.length) return null;
+  const facts = [`${plural(hs.edits, 'edit')} before this change, ${hs.fixes} of them fixes`];
+  if (hs.known) {
+    facts.push(`its author knows ${Math.round(100 * hs.familiarity)}% of it`, `${Math.round(100 * hs.departed)}% is known by people who left`);
+  }
+  facts.push(`ranked ×${hs.factor.toFixed(2)}`);
+  return h('div', { class: 'look-history small', title: facts.join(' · ') },
+    h('span', { class: 'tag' }, 'history'), hs.notes.join(' · '));
 }
 
 // showChange scrolls to a change's card, showing every package first if

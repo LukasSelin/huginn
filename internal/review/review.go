@@ -36,7 +36,9 @@ type Options struct {
 	Getenv func(string) string
 
 	// History, if not nil, is the indexed history, from which the review
-	// tells which methods of a type change together.
+	// tells which methods of a type change together and, of each symbol the
+	// change edits, how often it was fixed before and how well the merge
+	// request's authors know it.
 	History *lineage.History
 
 	// Tracer, if not nil, traces with capslock which of the functions the
@@ -149,7 +151,11 @@ func Build(ctx context.Context, repo *git.Repo, opts Options) (*Review, error) {
 		}
 		rv.Warnings = append(rv.Warnings, warnings...)
 	}
-	rv.Focus = focus(rv.Report, rv.Types, caps)
+	before, err := newPast(ctx, repo, opts.History, rv, in)
+	if err != nil {
+		return nil, err
+	}
+	rv.Focus = focus(rv.Report, rv.Types, caps, before)
 	rv.Paths = paths(rv.Report, rg.Files)
 	rv.Parts = parts(rv.Report)
 	rv.Layers = layersOf(rv.Report, semdiff.TreeBefore(in.Tree, in.Files), in.Tree, semdiff.PackagePaths(in.GoMod))
