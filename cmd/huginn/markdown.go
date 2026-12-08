@@ -126,6 +126,9 @@ func (m *markdown) focusItem(rv *review.Review, f review.Focus, in string, group
 		verdict = mdText(ps.Verdict) + " — "
 	}
 	m.printf("%s- %s%s: %s%s\n", in, name, where, verdict, focusDetail(f, rv.Report, codeName))
+	if ev := evidenceText(f); ev != "" {
+		m.printf("%s  - %s\n", in, ev)
+	}
 	if hist := historyText(f); hist != "" {
 		m.printf("%s  - %s\n", in, hist)
 	}

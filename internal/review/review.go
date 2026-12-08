@@ -158,11 +158,12 @@ func Build(ctx context.Context, repo *git.Repo, opts Options) (*Review, error) {
 		}
 		rv.Warnings = append(rv.Warnings, warnings...)
 	}
-	before, err := newPast(ctx, repo, opts.History, rv, in)
+	ch := whatChanged(in)
+	before, err := newPast(ctx, repo, opts.History, rv, in, ch)
 	if err != nil {
 		return nil, err
 	}
-	rv.Focus, rv.HistoryNote = focus(rv.Report, rv.Types, caps, before)
+	rv.Focus, rv.HistoryNote = focus(rv.Report, rv.Types, caps, before, ch)
 	rv.Paths = paths(rv.Report, rg.Files)
 	rv.Parts = parts(rv.Report)
 	rv.Layers = layersOf(rv.Report, semdiff.TreeBefore(in.Tree, in.Files), in.Tree, semdiff.PackagePaths(in.GoMod))

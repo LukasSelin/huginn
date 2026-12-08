@@ -80,6 +80,7 @@ type focusJSON struct {
 	Exit         *stepJSON        `json:"exit,omitempty"`
 	Through      *stepJSON        `json:"through,omitempty"`
 	History      *historyJSON     `json:"history,omitempty"`
+	Evidence     *evidenceJSON    `json:"evidence,omitempty"`
 }
 
 // historyJSON is what the indexed history says of the symbol an item
@@ -94,6 +95,28 @@ type historyJSON struct {
 	FirstEdit   bool     `json:"firstEdit"`
 	Factor      float64  `json:"factor"`
 	Notes       []string `json:"notes"`
+
+	// Missing are the symbols that usually changed with this one and that
+	// the merge request leaves alone: in together of its edits.
+	Missing []coChangeJSON `json:"missing"`
+}
+
+type coChangeJSON struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Line     int    `json:"line"`
+	Together int    `json:"together"`
+	Edits    int    `json:"edits"`
+}
+
+// evidenceJSON is what the tests say of the function or method an item
+// adds or edits, as review.TestEvidence has it.
+type evidenceJSON struct {
+	Calling int     `json:"calling"`
+	Changed int     `json:"changed"`
+	Nearby  bool    `json:"nearby"`
+	Factor  float64 `json:"factor"`
+	Note    string  `json:"note"`
 }
 
 // capabilityJSON is a way out of the process, as review.Capability has it:
@@ -142,7 +165,14 @@ func focusesJSON(fs []review.Focus) []focusJSON {
 			out[i].History = &historyJSON{
 				Edits: hs.Edits, Fixes: hs.Fixes, Known: hs.Known, Familiarity: hs.Familiarity,
 				Departed: hs.Departed, FirstEdit: hs.FirstEdit, Factor: hs.Factor, Notes: orEmpty(hs.Notes),
+				Missing: []coChangeJSON{},
 			}
+			for _, m := range hs.Missing {
+				out[i].History.Missing = append(out[i].History.Missing, coChangeJSON(m))
+			}
+		}
+		if ev := f.Evidence; ev != nil {
+			out[i].Evidence = &evidenceJSON{Calling: ev.Calling, Changed: ev.Changed, Nearby: ev.Nearby, Factor: ev.Factor, Note: ev.Note}
 		}
 		if s := f.Through; s.Name != "" {
 			out[i].Through = &stepJSON{Package: s.Package, Name: s.Name}

@@ -451,6 +451,15 @@ func reachVerb(f review.Focus, r *semdiff.Report) string {
 	return "used by"
 }
 
+// evidenceText says what the tests say of a focus item: "tests: no test
+// calls it directly", or "" when they say nothing.
+func evidenceText(f review.Focus) string {
+	if f.Evidence == nil || f.Evidence.Note == "" {
+		return ""
+	}
+	return "tests: " + f.Evidence.Note
+}
+
 // historyText says why the history before the change moved a focus item:
 // "history: 3 of its 7 edits were fixes · first edit here by its author",
 // or "" when it did not.
@@ -514,6 +523,9 @@ func (p *printer) focusItem(rv *review.Review, f review.Focus, in string, groupe
 		p.printf("%s    %s\n", in, clipText(ps.Verdict))
 	}
 	p.printf("%s    %s\n", in, focusDetail(f, rv.Report, plainName))
+	if ev := evidenceText(f); ev != "" {
+		p.printf("%s    %s\n", in, ev)
+	}
 	if hist := historyText(f); hist != "" {
 		p.printf("%s    %s\n", in, hist)
 	}

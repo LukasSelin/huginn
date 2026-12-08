@@ -351,6 +351,7 @@ function lookBody(f, grouped) {
     p ? verdictLine(p, 'look-verdict') : null,
     h('div', { class: 'look-what' }, f.what, f.why ? h('span', { class: 'why' }, ` · ${f.why}`) : null),
     reachLine(f, ch),
+    evidenceLine(f),
     historyLine(f),
     ...(f.capabilities || []).map((c) => capabilityLine(f, c, grouped)),
   ];
@@ -410,6 +411,16 @@ function reachLine(f, ch) {
   return h('div', { class: 'look-reach small' }, ...parts.flatMap((p, i) => [i ? ' · ' : '', p]));
 }
 
+// evidenceLine says what the tests say of a function the change adds or
+// edits, as review.TestEvidence notes it: "no test calls it directly". The counts
+// are in its title.
+function evidenceLine(f) {
+  const ev = f.evidence;
+  if (!ev || !ev.note) return null;
+  const title = `${plural(ev.calling, 'test')} calling it, ${ev.changed} changed here · ${ev.nearby ? 'tests' : 'no test'} of its package changed · ranked ×${ev.factor.toFixed(2)}`;
+  return h('div', { class: `look-history small${ev.factor > 1 ? '' : ' calm'}`, title }, h('span', { class: 'tag' }, 'tests'), ev.note);
+}
+
 // historyLine says why the history before the change moved an item among
 // those of its kind, as review.SymbolHistory notes it: "3 of its 7 edits
 // were fixes · first edit here by its author". The counts behind the notes
@@ -421,6 +432,7 @@ function historyLine(f) {
   if (hs.known) {
     facts.push(`its author knows ${Math.round(100 * hs.familiarity)}% of it`, `${Math.round(100 * hs.departed)}% is known by people who left`);
   }
+  for (const m of hs.missing || []) facts.push(`${m.name} at ${m.path}:${m.line} changed in ${m.together} of its ${plural(m.edits, 'edit')}`);
   facts.push(`ranked ×${hs.factor.toFixed(2)}`);
   return h('div', { class: 'look-history small', title: facts.join(' · ') },
     h('span', { class: 'tag' }, 'history'), hs.notes.join(' · '));
