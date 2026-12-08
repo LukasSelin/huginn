@@ -220,14 +220,18 @@ const LOOK_KIND = {
 // touches. The code reaching outside that leaves the changed code by
 // the same call is listed under it. Past the first few, the edits and the
 // code reaching outside fold away. Above them it says whether capslock is
-// still tracing, and below them what it found when it found nothing, or
-// how to have it.
+// still tracing and what the history says of the review as a whole (see
+// review.Review.HistoryNote), and below them what capslock found when it
+// found nothing, or how to have it.
 function look() {
   const rv = state.rv, fs = rv.focus || [];
   const items = [];
   if (state.tracing) {
     items.push(h('li', { class: 'look-note look-tracing muted small', role: 'status' },
       h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Tracing with capslock which changes reach the network, files or other programs…'));
+  }
+  if (rv.historyNote) {
+    items.push(h('li', { class: 'look-note look-history-note muted small' }, h('span', { class: 'tag' }, 'history'), rv.historyNote));
   }
   const all = state.showAll.has('look');
   const shown = { external: 0, behavior: 0 }, hidden = { external: 0, behavior: 0 };
@@ -347,6 +351,7 @@ function lookBody(f, grouped) {
     p ? verdictLine(p, 'look-verdict') : null,
     h('div', { class: 'look-what' }, f.what, f.why ? h('span', { class: 'why' }, ` · ${f.why}`) : null),
     reachLine(f, ch),
+    historyLine(f),
     ...(f.capabilities || []).map((c) => capabilityLine(f, c, grouped)),
   ];
 }
@@ -403,6 +408,22 @@ function reachLine(f, ch) {
   }
   if (f.tests) parts.push(`${f.tests.toLocaleString()} in tests`);
   return h('div', { class: 'look-reach small' }, ...parts.flatMap((p, i) => [i ? ' · ' : '', p]));
+}
+
+// historyLine says why the history before the change moved an item among
+// those of its kind, as review.SymbolHistory notes it: "3 of its 7 edits
+// were fixes · first edit here by its author". The counts behind the notes
+// are in its title.
+function historyLine(f) {
+  const hs = f.history;
+  if (!hs || !hs.notes.length) return null;
+  const facts = [`${plural(hs.edits, 'edit')} before this change, ${hs.fixes} of them fixes`];
+  if (hs.known) {
+    facts.push(`its author knows ${Math.round(100 * hs.familiarity)}% of it`, `${Math.round(100 * hs.departed)}% is known by people who left`);
+  }
+  facts.push(`ranked ×${hs.factor.toFixed(2)}`);
+  return h('div', { class: 'look-history small', title: facts.join(' · ') },
+    h('span', { class: 'tag' }, 'history'), hs.notes.join(' · '));
 }
 
 // showChange scrolls to a change's card, showing every package first if

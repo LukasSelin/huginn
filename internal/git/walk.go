@@ -612,3 +612,40 @@ func diffPackages(pkgs map[string]*pkgFiles) []ast.Change {
 	})
 	return changes
 }
+
+// Author is who wrote some of the commits of a walk.
+type Author struct {
+	Name  string      // after .mailmap
+	Last  time.Time   // the author time of their latest commit among them
+	Times []time.Time // the author times of all their commits among them, in the order Walk visits them
+}
+
+// Authors returns the authors of the commits Walk would visit with opts,
+// merges aside, in order of their first commit.
+func (r *Repo) Authors(ctx context.Context, opts Options) ([]Author, error) {
+	cmd := r.command(ctx, append([]string{"log", "--no-merges", "--format=%aI %aN"}, rangeArgs(opts)...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, gitError(cmd, err, &stderr)
+	}
+	var authors []Author
+	for _, line := range strings.Split(string(out), "\n") {
+		date, name, _ := strings.Cut(line, " ")
+		t, err := time.Parse(time.RFC3339, date)
+		if name = strings.TrimSpace(name); err != nil || name == "" {
+			continue
+		}
+		i := slices.IndexFunc(authors, func(a Author) bool { return a.Name == name })
+		if i < 0 {
+			i = len(authors)
+			authors = append(authors, Author{Name: name})
+		}
+		if t.After(authors[i].Last) {
+			authors[i].Last = t
+		}
+		authors[i].Times = append(authors[i].Times, t)
+	}
+	return authors, nil
+}

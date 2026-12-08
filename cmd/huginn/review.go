@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -10,10 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"huginn/internal/capslock"
 	"huginn/internal/cohesion"
 	"huginn/internal/git"
+	"huginn/internal/lineage"
 	"huginn/internal/review"
 	"huginn/internal/semdiff"
 )
@@ -30,6 +33,7 @@ func reviewMergeRequest(ctx context.Context, stdout, stderr io.Writer, args []st
 	format := fs.String("format", "text", "output `format`: text, markdown or json")
 	includeGenerated := fs.Bool("include-generated", false, "diff generated files like hand-written ones")
 	maxCallers := fs.Int("callers", 5, "list at most `n` callers per change and 3n in the impact; 0 for all")
+	history := fs.Bool("history", false, "index the history up to the merge base, reusing .git/huginn, to tell which edited symbols were often fixed and which their author does not know")
 	caps := fs.Bool("caps", true, "trace with capslock which changed functions reach the network, files or other programs, and list them first")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -49,6 +53,11 @@ func reviewMergeRequest(ctx context.Context, stdout, stderr io.Writer, args []st
 			fmt.Fprintf(stderr, "note: %v, to see which changes reach outside the process; -caps=false skips this\n", findErr)
 		} else {
 			opts.Tracer = review.NewTracer(tool)
+		}
+	}
+	if *history {
+		if opts.History, err = historyBefore(ctx, stderr, repo, opts); err != nil {
+			return err
 		}
 	}
 	rv, err := review.Build(ctx, repo, opts)
@@ -71,6 +80,32 @@ func reviewMergeRequest(ctx context.Context, stdout, stderr io.Writer, args []st
 	p := &printer{w: stdout, maxCallers: *maxCallers, scoped: len(scope) > 0}
 	p.review(rv)
 	return p.err
+}
+
+// historyBefore indexes the history up to the merge base of the merge
+// request opts describes, which is all a review reads of it, keeping what
+// it walks in the repository's cache as huginn symbols does.
+func historyBefore(ctx context.Context, stderr io.Writer, repo *git.Repo, opts review.Options) (*lineage.History, error) {
+	target, err := review.Target(ctx, repo, opts.Base, opts.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	mergeBase, err := repo.MergeBase(ctx, target, cmp.Or(opts.Head, "HEAD"))
+	if err != nil {
+		return nil, err
+	}
+	build, err := buildOptions(ctx, repo, mergeBase, false, false)
+	if err != nil {
+		return nil, err
+	}
+	build.IncludeGenerated = opts.IncludeGenerated
+	start := time.Now()
+	h, err := lineage.Build(ctx, repo, build)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(stderr, "indexed %d commits up to the merge base in %v%s\n", h.Revisions(), time.Since(start).Round(time.Millisecond), cacheNote(build.Cache))
+	return h, nil
 }
 
 // openScoped opens the repository and turns the folders, relative to dir
@@ -416,6 +451,16 @@ func reachVerb(f review.Focus, r *semdiff.Report) string {
 	return "used by"
 }
 
+// historyText says why the history before the change moved a focus item:
+// "history: 3 of its 7 edits were fixes · first edit here by its author",
+// or "" when it did not.
+func historyText(f review.Focus) string {
+	if f.History == nil || len(f.History.Notes) == 0 {
+		return ""
+	}
+	return "history: " + strings.Join(f.History.Notes, " · ")
+}
+
 // at locates a focus item: "path:line", the path alone, or nothing.
 func at(f review.Focus) string {
 	if f.Line > 0 {
@@ -425,9 +470,12 @@ func at(f review.Focus) string {
 }
 
 // focus prints what to look at first: what the change does that its diff
-// does not show.
+// does not show, after what the history says of the review as a whole.
 func (p *printer) focus(rv *review.Review) {
 	p.printf("\nLook here first\n")
+	if rv.HistoryNote != "" {
+		p.printf("  history: %s\n", rv.HistoryNote)
+	}
 	shown, moreOutside, moreEdits := shownFocus(rv.Focus)
 	if len(shown) == 0 {
 		p.printf("  %s\n", noFocus)
@@ -466,6 +514,9 @@ func (p *printer) focusItem(rv *review.Review, f review.Focus, in string, groupe
 		p.printf("%s    %s\n", in, clipText(ps.Verdict))
 	}
 	p.printf("%s    %s\n", in, focusDetail(f, rv.Report, plainName))
+	if hist := historyText(f); hist != "" {
+		p.printf("%s    %s\n", in, hist)
+	}
 	for _, c := range f.Capabilities {
 		text, where := capabilityText(f, c, plainName, grouped)
 		if where != "" {

@@ -36,7 +36,9 @@ type Options struct {
 	Getenv func(string) string
 
 	// History, if not nil, is the indexed history, from which the review
-	// tells which methods of a type change together.
+	// tells which methods of a type change together and, of each symbol the
+	// change edits, how often it was fixed before and how well the merge
+	// request's authors know it.
 	History *lineage.History
 
 	// Tracer, if not nil, traces with capslock which of the functions the
@@ -64,6 +66,13 @@ type Review struct {
 	// Focus is what to look at first, most important first: what the
 	// change does that its diff does not show.
 	Focus []Focus
+
+	// HistoryNote, with an indexed history, is what it says of the merge
+	// request as a whole rather than of one item: that every symbol it
+	// edits is a first edit by its authors, as when none of them wrote an
+	// indexed commit, so that is not noted on each item and moves none. It
+	// is empty when the history tells the items apart, and without one.
+	HistoryNote string `json:",omitempty"`
 
 	// Paths are what the change does to the paths through each production
 	// function it adds or whose body it edits, in the order of the
@@ -149,7 +158,11 @@ func Build(ctx context.Context, repo *git.Repo, opts Options) (*Review, error) {
 		}
 		rv.Warnings = append(rv.Warnings, warnings...)
 	}
-	rv.Focus = focus(rv.Report, rv.Types, caps)
+	before, err := newPast(ctx, repo, opts.History, rv, in)
+	if err != nil {
+		return nil, err
+	}
+	rv.Focus, rv.HistoryNote = focus(rv.Report, rv.Types, caps, before)
 	rv.Paths = paths(rv.Report, rg.Files)
 	rv.Parts = parts(rv.Report)
 	rv.Layers = layersOf(rv.Report, semdiff.TreeBefore(in.Tree, in.Files), in.Tree, semdiff.PackagePaths(in.GoMod))

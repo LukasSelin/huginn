@@ -46,6 +46,9 @@ func TestReviewAPI(t *testing.T) {
 	if rv.HeadName != hs.sig[:7] {
 		t.Errorf("HeadName = %q", rv.HeadName)
 	}
+	if len(rv.Focus) == 0 || rv.Focus[0].Name != "store.Open" || rv.Focus[0].History != nil {
+		t.Errorf("focus without an index = %+v", rv.Focus)
+	}
 	b := rv.Blast
 	if len(b.Callers) != 1 || b.Callers[0].Name != "app.Run" || !b.Callers[0].Outside || b.CallSites != 2 {
 		t.Errorf("blast = %+v", b)
@@ -145,5 +148,58 @@ func TestReviewPage(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `<script src="review.js">`) {
 		t.Errorf("GET /review: %d\n%.300s", resp.StatusCode, body)
+	}
+}
+
+// Once the history is indexed, an edit of existing code carries what the
+// history says of the symbol before the change.
+func TestReviewAPIHistory(t *testing.T) {
+	hs := newHistory(t)
+	_, ts := hs.server(t, true)
+	var rv reviewJSON
+	if code := get(t, ts, "/api/review?head="+hs.sig+"&base="+hs.first, &rv); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if len(rv.Focus) == 0 || rv.Focus[0].Name != "store.Open" {
+		t.Fatalf("focus = %+v", rv.Focus)
+	}
+	// Its author wrote it, and nothing edited it since: nothing to say.
+	h := rv.Focus[0].History
+	if h == nil || h.Edits != 0 || !h.Known || h.FirstEdit || h.Familiarity != 1 || h.Factor != 1 || h.Notes == nil || len(h.Notes) != 0 {
+		t.Errorf("history of store.Open = %+v", h)
+	}
+	if rv.HistoryNote != "" {
+		t.Errorf("history note = %q, want none", rv.HistoryNote)
+	}
+}
+
+// An author who wrote none of the indexed commits before the merge request
+// edits everything for the first time: the review says so once, under
+// historyNote, and the item neither says it nor moves by it.
+func TestReviewAPIHistoryUnknownAuthor(t *testing.T) {
+	hs := newHistory(t)
+	hs.repo.git("config", "user.name", "Bob")
+	hs.repo.git("config", "user.email", "bob@example.com")
+	head := hs.repo.commit("Open read-only by default", map[string]string{
+		"store/store.go": strings.Replace(storeV2, "if readOnly {", "if !readOnly {", 1),
+	})
+	_, ts := hs.server(t, true)
+	var rv struct {
+		HistoryNote string      `json:"historyNote"`
+		Focus       []focusJSON `json:"focus"`
+	}
+	if code := get(t, ts, "/api/review?head="+head+"&base="+hs.last, &rv); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	note, focus := rv.HistoryNote, rv.Focus
+	if !strings.HasPrefix(note, "the merge request's author wrote none of the indexed commits before it, which follow first parents") {
+		t.Errorf("historyNote = %q", note)
+	}
+	if len(focus) == 0 || focus[0].Name != "store.Open" {
+		t.Fatalf("focus = %+v", focus)
+	}
+	h := focus[0].History
+	if h == nil || !h.Known || !h.FirstEdit || h.Factor != 1 || h.Notes == nil || len(h.Notes) != 0 {
+		t.Errorf("history of store.Open = %+v", h)
 	}
 }

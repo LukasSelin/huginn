@@ -86,6 +86,12 @@ type Focus struct {
 	// process, those the change makes first.
 	Capabilities []Capability
 
+	// History, with an indexed history, is what it says of the symbol an
+	// item edits, as it was before the merge request, and how that moves
+	// the item among those of its kind. It is nil for new code, for a
+	// symbol the history does not know and without a history.
+	History *SymbolHistory `json:",omitempty"`
+
 	// Through, for a FocusExternal item listed with others leaving the
 	// changed code by the same call, names the function where their paths
 	// meet (see meet), with no Path or Line; it is zero for an item listed
@@ -159,9 +165,16 @@ func (f Focus) MarshalJSON() ([]byte, error) {
 // then the rest, each the largest edit reaching the most callers first;
 // and the items leaving the changed code by the same call come
 // together, where the first of them is.
-func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability) []Focus {
+//
+// With p, the history before the change, an edit of a symbol that was
+// often fixed, that its author does not know or that those who knew have
+// left counts for more among the items of its kind, up to maxFactor times,
+// and says so (see SymbolHistory). What the history says of the review as
+// a whole, in place of each item, is returned as the note.
+func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *past) (out []Focus, note string) {
 	var external, breaking, behavior []Focus
 	weights := map[int]float64{}
+	histories := map[int]*SymbolHistory{}
 	for i, c := range r.Changes {
 		var f Focus
 		switch {
@@ -176,7 +189,8 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability) []F
 		default:
 			continue
 		}
-		weights[i] = weight(c, f.Reaches)
+		f.History = p.of(c)
+		weights[i], histories[i] = weight(c, f.Reaches), f.History
 		switch {
 		case len(caps[i]) > 0:
 			f.Kind, f.Capabilities = FocusExternal, caps[i]
@@ -187,6 +201,10 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability) []F
 			behavior = append(behavior, f)
 		}
 	}
+	note = p.judge()
+	for i, h := range histories {
+		weights[i] *= h.factor()
+	}
 	byWeight := func(a, b Focus) int { return cmp.Compare(weights[b.Change], weights[a.Change]) }
 	slices.SortStableFunc(behavior, byWeight)
 	slices.SortStableFunc(external, func(a, b Focus) int {
@@ -195,7 +213,7 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability) []F
 
 	external = byExit(external)
 	meet(external)
-	out := append(external, breaking...)
+	out = append(external, breaking...)
 	out = append(out, behavior...)
 	out = append(out, dependencies(r.Relations)...)
 	for _, t := range types {
@@ -205,7 +223,7 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability) []F
 			}
 		}
 	}
-	return out
+	return out, note
 }
 
 // byExit moves up next to each item the later ones sharing its exit,

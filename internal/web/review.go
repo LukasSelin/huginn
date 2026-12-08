@@ -24,12 +24,17 @@ type reviewJSON struct {
 	Module    string   `json:"module"` // to shorten import paths with
 
 	reportJSON
-	Relations relationsJSON     `json:"relations"`
-	Types     []typeJSON        `json:"types"`
-	Focus     []focusJSON       `json:"focus"`
-	Paths     []pathsJSON       `json:"paths"`
-	Parts     []partJSON        `json:"parts"`
-	Layers    *changeLayersJSON `json:"layers"`
+	Relations relationsJSON `json:"relations"`
+	Types     []typeJSON    `json:"types"`
+	Focus     []focusJSON   `json:"focus"`
+
+	// HistoryNote is what the history says of the review as a whole, in
+	// place of each item, as review.Review.HistoryNote has it.
+	HistoryNote string `json:"historyNote,omitempty"`
+
+	Paths  []pathsJSON       `json:"paths"`
+	Parts  []partJSON        `json:"parts"`
+	Layers *changeLayersJSON `json:"layers"`
 
 	// Indexed says the history was indexed, so the types' change coupling
 	// was looked for.
@@ -74,6 +79,21 @@ type focusJSON struct {
 	Capabilities []capabilityJSON `json:"capabilities,omitempty"`
 	Exit         *stepJSON        `json:"exit,omitempty"`
 	Through      *stepJSON        `json:"through,omitempty"`
+	History      *historyJSON     `json:"history,omitempty"`
+}
+
+// historyJSON is what the indexed history says of the symbol an item
+// edits, before the merge request, as review.SymbolHistory has it: factor
+// is what it multiplies the item's rank by, and notes say why.
+type historyJSON struct {
+	Edits       int      `json:"edits"`
+	Fixes       int      `json:"fixes"`
+	Known       bool     `json:"known"`
+	Familiarity float64  `json:"familiarity"`
+	Departed    float64  `json:"departed"`
+	FirstEdit   bool     `json:"firstEdit"`
+	Factor      float64  `json:"factor"`
+	Notes       []string `json:"notes"`
 }
 
 // capabilityJSON is a way out of the process, as review.Capability has it:
@@ -117,6 +137,12 @@ func focusesJSON(fs []review.Focus) []focusJSON {
 		}
 		if s, ok := f.Exit(); ok {
 			out[i].Exit = &stepJSON{Package: s.Package, Name: s.Name, Path: s.Path, Line: s.Line}
+		}
+		if hs := f.History; hs != nil {
+			out[i].History = &historyJSON{
+				Edits: hs.Edits, Fixes: hs.Fixes, Known: hs.Known, Familiarity: hs.Familiarity,
+				Departed: hs.Departed, FirstEdit: hs.FirstEdit, Factor: hs.Factor, Notes: orEmpty(hs.Notes),
+			}
 		}
 		if s := f.Through; s.Name != "" {
 			out[i].Through = &stepJSON{Package: s.Package, Name: s.Name}
@@ -294,11 +320,12 @@ func newReviewJSON(rv *review.Review) *reviewJSON {
 			AddedRefs:    refsJSON(rel.AddedRefs),
 			RemovedRefs:  refsJSON(rel.RemovedRefs),
 		},
-		Types:  typesJSON(rv.Types),
-		Focus:  focusesJSON(rv.Focus),
-		Paths:  pathsListJSON(rv.Paths),
-		Parts:  partsJSON(rv.Parts),
-		Layers: changeLayersOf(rv.Layers),
+		Types:       typesJSON(rv.Types),
+		Focus:       focusesJSON(rv.Focus),
+		HistoryNote: rv.HistoryNote,
+		Paths:       pathsListJSON(rv.Paths),
+		Parts:       partsJSON(rv.Parts),
+		Layers:      changeLayersOf(rv.Layers),
 	}
 }
 
