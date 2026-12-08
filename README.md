@@ -127,7 +127,7 @@ The UI is backed by a small JSON API:
 | `GET /api/layers?step=commit\|week\|month` | every frame's live packages with their layer, and the references between them, marking those that run within a cycle; packages carry the journey's map layout |
 | `GET /api/affinity/types?months=n` | the struct types with methods, ranked by how much they seem to do, with edits counted over the last `n` months (12; 0 for all history) |
 | `GET /api/affinity?type=id\|name=dir.Type&months=n` | one type's affinity report, as `huginn affinity -json` prints it: the matrix, blocks, findings, change coupling, clients, names, suggested order and disagreements |
-| `GET /api/review?head=rev&base=rev&path=dir` | a merge request's review, as `huginn review` reports it, with what to look at first under `focus`: `head` defaults to `HEAD`, `base` to the remote's default branch, and `path`, repeated, limits it to folders; works while indexing. With `caps=1`, and capslock on `PATH`, it also traces what the change reaches outside the process, under each item's `capabilities`, with the call the first of them leaves the changed code by under `exit` (items leaving by the same call come one after another), where the group's paths meet under `through`, and on each capability `leavesChange` and `leaves`, the steps of its path leaving the changed code and the repository's, and `throughAt`, the step passing where they meet, and says so in `traced` |
+| `GET /api/review?head=rev&base=rev&path=dir` | a merge request's review, as `huginn review` reports it, with what to look at first under `focus`: `head` defaults to `HEAD`, `base` to the remote's default branch, and `path`, repeated, limits it to folders; works while indexing. With `caps=1`, and capslock on `PATH`, it also traces what the change reaches outside the process, under each item's `capabilities`, with the call the first of them leaves the changed code by under `exit` (items leaving by the same call come one after another), where the group's paths meet under `through`, and on each capability `leavesChange` and `leaves`, the steps of its path leaving the changed code and the repository's, and `throughAt`, the step passing where they meet, and says so in `traced`. The page's other views come as `paths` (what each edit does to its function's paths), `parts` (the changed functions split into parts to read one at a time) and `layers` (the packages the change touches on the layers of the whole codebase) |
 | `GET /api/review/options?head=rev` | what the review page offers to pick from: the branch checked out, the default target, every branch, and the directories holding Go code at `head` |
 
 ### `huginn silos`
@@ -489,7 +489,9 @@ code by, the capability the change makes or, of those, the furthest out;
 its other ways out are listed in full. `-format json` gives each item's
 call under `Exit` and where the group's paths meet under `Through`, and
 each capability's `LastChanged`, the index on its path of the last
-function the change adds or edits.
+function the change adds or edits (field names are Go's; `/api/review`
+spells them in lower camel case, `exit`, `through`, `leavesChange`, and
+derives `leaves` and `throughAt` from them).
 
 To tell, huginn checks out the head and the merge base into temporary
 clones that borrow the repository's objects, and runs capslock on the
@@ -537,7 +539,7 @@ huginn-review:
     - glab mr note "$CI_MERGE_REQUEST_IID" --message "$(cat review.md)"
 ```
 
-`huginn serve` has the same review as a page, at `/review`. Pick the
+`huginn serve` has the same review as a page, at `/review`, with two views the report has no text form of: the *Functions* parts and the *Layers* below, which are in the JSON the page reads (`/api/review`) but not in `huginn review`'s output. Pick the
 merge request's branch, the branch it goes into and any folders (each
 field suggests what the repository has), and the page reviews it without
 waiting for the history to be indexed. What it reviews is kept in the
@@ -733,7 +735,10 @@ git log / cat-file ──► internal/git ──► internal/ast ──► inter
   merge base and builds that report over its range, for `huginn review` and
   the review page, with the affinity matrix of each struct type it touches,
   which **internal/cohesion** reads from the symbols' field reads and writes
-  and receiver calls.
+  and receiver calls. For the review page it also splits the changed
+  functions into *parts* (`parts.go`) and places the packages the change
+  touches on the layers of the whole codebase (`layers.go`); `huginn review`
+  does not print these.
 - **internal/knowledge** is the knowledge model: each author's decayed weight
   in each live symbol, and who counts as departed. The journey rolls it up
   per package frame by frame; **internal/silos** reads it at the last
