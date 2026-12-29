@@ -46,6 +46,10 @@ type Options struct {
 	// checks out the head and the merge base and analyses their packages,
 	// which takes a while.
 	Tracer *Tracer
+
+	// DiffLines is how many lines of diff the focus shows to read first: 0
+	// for the default, DiffLines, and less for none.
+	DiffLines int
 }
 
 // Review is a merge request's report, with what it was compared against.
@@ -64,8 +68,11 @@ type Review struct {
 	Types []TypeReview
 
 	// Focus is what to look at first, most important first: what the
-	// change does that its diff does not show.
+	// change does that its diff does not show, with the lines to read.
 	Focus []Focus
+
+	// Reading says how much of the diff the focus shows to read first.
+	Reading Reading
 
 	// HistoryNote, with an indexed history, is what it says of the merge
 	// request as a whole rather than of one item: that every symbol it
@@ -163,8 +170,10 @@ func Build(ctx context.Context, repo *git.Repo, opts Options) (*Review, error) {
 	if err != nil {
 		return nil, err
 	}
-	rv.Focus, rv.HistoryNote = focus(rv.Report, rv.Types, caps, before, ch)
 	rv.Paths = paths(rv.Report, rg.Files)
+	rv.Focus, rv.HistoryNote = focus(rv.Report, rv.Types, rv.Paths, caps, before, ch)
+	readFirst(rv.Focus, rv.Report, rv.Paths, newDiffs(rg.Files, rv.Report), cmp.Or(opts.DiffLines, DiffLines))
+	rv.Reading = readingOf(rv.Report, rv.Focus)
 	rv.Parts = parts(rv.Report)
 	rv.Layers = layersOf(rv.Report, semdiff.TreeBefore(in.Tree, in.Files), in.Tree, semdiff.PackagePaths(in.GoMod))
 	for _, err := range rg.ParseErrors {

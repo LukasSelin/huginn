@@ -78,6 +78,9 @@ func (m *markdown) types(ts []review.TypeReview) {
 // first, after what the history says of the review as a whole.
 func (m *markdown) focus(rv *review.Review) {
 	m.printf("\n#### Look here first\n\n")
+	if text := readingText(rv); text != "" {
+		m.printf("%s.\n\n", text)
+	}
 	if rv.HistoryNote != "" {
 		m.printf("history: %s\n\n", rv.HistoryNote)
 	}
@@ -106,8 +109,8 @@ func (m *markdown) focus(rv *review.Review) {
 
 // focusItem lists a focus item indented by in: its kind, unless it is
 // grouped under the call it leaves the changed code by, what it does to
-// its paths, what changed and what it reaches, and how it reaches outside
-// the process.
+// its paths, what changed and what it reaches, how it reaches outside the
+// process, and the lines of its diff to read first.
 func (m *markdown) focusItem(rv *review.Review, f review.Focus, in string, grouped bool) {
 	name := code(f.Name)
 	if f.Kind == review.FocusDependency {
@@ -139,6 +142,7 @@ func (m *markdown) focusItem(rv *review.Review, f review.Focus, in string, group
 		}
 		m.printf("%s  - %s\n", in, text)
 	}
+	m.diff(diffOf(rv, f), in+"  ")
 }
 
 func (m *markdown) impact(b semdiff.BlastRadius, scoped bool) {

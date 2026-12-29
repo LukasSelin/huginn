@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -93,7 +94,7 @@ func TestParse(t *testing.T) {
 		info("FILES", step("m/web.init", "m/web", "", 0), step("os.Getwd", "os", in("web/serve.go"), 1)),
 	}, ", ") + `], "packageInfo": [{"path": "m/git"}]}`
 
-	res, err := Parse([]byte(out), root)
+	res, err := Parse([]byte(out), root, dirOf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +157,47 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// dirOf finds the packages of the module m.
+func dirOf(pkg string) (string, bool) { return strings.CutPrefix(pkg, "m/") }
+
+// capslock names a call's file without its directory: it is in the package
+// making the call, which also tells whether the standard library makes it.
+func TestParseBareFileNames(t *testing.T) {
+	out := `{"capabilityInfo": [` + strings.Join([]string{
+		info("EXEC",
+			step("(*m/git.Repo).Tree", "m/git", "", 0),
+			step("m/run.Output", "m/run", "tree.go", 40),
+			step("(*os/exec.Cmd).Output", "os/exec", "run.go", 72)),
+		info("FILES",
+			step("m/cli.Print", "m/cli", "", 0),
+			step("(*encoding/json.Encoder).Encode", "encoding/json", "print.go", 4),
+			step("(*os.File).Write", "os", "stream.go", 230)),
+		info("NETWORK",
+			step("m/db.Open", "m/db", "", 0),
+			step("example.com/pgx.Connect", "example.com/pgx", "db.go", 3),
+			step("(*net.Dialer).DialContext", "net", "conn.go", 40)),
+	}, ", ") + `]}`
+	res, err := Parse([]byte(out), t.TempDir(), dirOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Result{
+		{"m/git", "(*Repo).Tree"}: {{Name: "EXEC", Path: []Call{
+			{Package: "m/git", Name: "(*Repo).Tree"},
+			{Package: "m/run", Name: "Output", Path: "git/tree.go", Line: 40},
+			{Package: "os/exec", Name: "(*Cmd).Output", Path: "run/run.go", Line: 72},
+		}}},
+		{"m/db", "Open"}: {{Name: "NETWORK", Path: []Call{
+			{Package: "m/db", Name: "Open"},
+			{Package: "example.com/pgx", Name: "Connect", Path: "db/db.go", Line: 3},
+			{Package: "net", Name: "(*Dialer).DialContext"},
+		}}},
+	}
+	if !reflect.DeepEqual(res, want) {
+		t.Errorf("result = %+v\nwant %+v", res, want)
+	}
+}
+
 func TestSplit(t *testing.T) {
 	for _, c := range []struct{ name, pkg, wantPkg, wantName string }{
 		{"(*os/exec.Cmd).Output", "os/exec", "os/exec", "(*Cmd).Output"},
@@ -194,7 +236,8 @@ func TestRun(t *testing.T) {
 	write("go.mod", "module example.com/m\n\ngo 1.22\n")
 	write("conf/conf.go", "package conf\n\nimport \"os\"\n\nfunc Load(name string) ([]byte, error) {\n\treturn os.ReadFile(name)\n}\n\nfunc Add(a, b int) int { return a + b }\n")
 
-	res, err := tool.Run(context.Background(), dir, dir, []string{"./conf"})
+	confDir := func(pkg string) (string, bool) { return "conf", pkg == "example.com/m/conf" }
+	res, err := tool.Run(context.Background(), dir, dir, []string{"./conf"}, confDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +252,7 @@ func TestRun(t *testing.T) {
 		t.Errorf("Add reaches %+v", add)
 	}
 
-	if _, err := tool.Run(context.Background(), dir, dir, []string{"./missing"}); err == nil {
+	if _, err := tool.Run(context.Background(), dir, dir, []string{"./missing"}, confDir); err == nil {
 		t.Error("a missing package: want an error")
 	}
 }

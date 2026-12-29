@@ -49,6 +49,11 @@ func TestReviewAPI(t *testing.T) {
 	if len(rv.Focus) == 0 || rv.Focus[0].Name != "store.Open" || rv.Focus[0].History != nil {
 		t.Errorf("focus without an index = %+v", rv.Focus)
 	}
+	// It comes with the lines to read first.
+	if d := rv.Focus[0].Diff; d == nil || len(d.Hunks) == 0 || !d.Hunks[0].First || d.Hunks[0].Within == nil ||
+		len(d.Hunks[0].Lines) == 0 || d.Shown == 0 || rv.Reading.Shown < d.Shown || rv.Reading.Changed < rv.Reading.Shown {
+		t.Errorf("diff = %+v, reading %+v", d, rv.Reading)
+	}
 	b := rv.Blast
 	if len(b.Callers) != 1 || b.Callers[0].Name != "app.Run" || !b.Callers[0].Outside || b.CallSites != 2 {
 		t.Errorf("blast = %+v", b)
@@ -110,6 +115,9 @@ func TestFocusJSON(t *testing.T) {
 		}}},
 	}
 	g := focusesJSON([]review.Focus{grouped})[0]
+	if g.Diff != nil {
+		t.Errorf("an item without a diff has %+v", g.Diff)
+	}
 	if g.Through == nil || g.Through.Name != "payments.Authorize" || g.Through.Path != "" || g.Capabilities[0].ThroughAt != 1 {
 		t.Errorf("grouped: through %+v, at step %d", g.Through, g.Capabilities[0].ThroughAt)
 	}

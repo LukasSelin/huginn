@@ -35,6 +35,7 @@ func reviewMergeRequest(ctx context.Context, stdout, stderr io.Writer, args []st
 	maxCallers := fs.Int("callers", 5, "list at most `n` callers per change and 3n in the impact; 0 for all")
 	history := fs.Bool("history", false, "index the history up to the merge base, reusing .git/huginn, to tell which edited symbols were often fixed and which their author does not know")
 	caps := fs.Bool("caps", true, "trace with capslock which changed functions reach the network, files or other programs, and list them first")
+	diffLines := fs.Int("diff", review.DiffLines, "show at most `n` lines of diff in what to look at first; 0 for none")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -46,7 +47,10 @@ func reviewMergeRequest(ctx context.Context, stdout, stderr io.Writer, args []st
 	if err != nil {
 		return err
 	}
-	opts := review.Options{Base: *base, Head: *head, Scope: scope, IncludeGenerated: *includeGenerated, Getenv: os.Getenv}
+	opts := review.Options{Base: *base, Head: *head, Scope: scope, IncludeGenerated: *includeGenerated, Getenv: os.Getenv, DiffLines: *diffLines}
+	if *diffLines == 0 {
+		opts.DiffLines = -1 // review.Options has 0 for the default
+	}
 	if *caps {
 		tool, findErr := capslock.Find()
 		if findErr != nil {
@@ -193,12 +197,11 @@ func (p *printer) review(rv *review.Review) {
 	p.noise(r)
 }
 
-// The focus lists up to focusEdits edits of existing code, and as many
-// changes reaching outside the process, and counts the rest; each item
+// The focus lists up to review.FocusShown edits of existing code, and as
+// many changes reaching outside the process, and counts the rest; each item
 // names up to reachNames of the declarations it reaches, and each path out
 // of the process up to pathNames calls.
 const (
-	focusEdits = 6
 	reachNames = 3
 	pathNames  = 6
 )
@@ -244,7 +247,7 @@ func shownFocus(fs []review.Focus) (shown []focusRun, moreOutside, moreEdits int
 	for _, r := range focusRuns(fs) {
 		switch r.items[0].Kind {
 		case review.FocusExternal:
-			n := min(len(r.items), max(0, focusEdits-outside))
+			n := min(len(r.items), max(0, review.FocusShown-outside))
 			outside += n
 			moreOutside += len(r.items) - n
 			if n == 0 {
@@ -252,7 +255,7 @@ func shownFocus(fs []review.Focus) (shown []focusRun, moreOutside, moreEdits int
 			}
 			r.items = r.items[:n]
 		case review.FocusBehavior:
-			if edits++; edits > focusEdits {
+			if edits++; edits > review.FocusShown {
 				moreEdits++
 				continue
 			}
@@ -478,10 +481,14 @@ func at(f review.Focus) string {
 	return f.Path
 }
 
-// focus prints what to look at first: what the change does that its diff
-// does not show, after what the history says of the review as a whole.
+// focus prints what to look at first, each item with the lines of its diff
+// to read, after how much of the diff that is and what the history says of
+// the review as a whole.
 func (p *printer) focus(rv *review.Review) {
 	p.printf("\nLook here first\n")
+	if text := readingText(rv); text != "" {
+		p.printf("  %s\n", text)
+	}
 	if rv.HistoryNote != "" {
 		p.printf("  history: %s\n", rv.HistoryNote)
 	}
@@ -511,8 +518,8 @@ func (p *printer) focus(rv *review.Review) {
 
 // focusItem prints a focus item indented by in: its kind, unless it is
 // grouped under the call it leaves the changed code by, then what it
-// does to its paths, what changed and what it reaches, and how it reaches
-// outside the process.
+// does to its paths, what changed and what it reaches, how it reaches
+// outside the process, and the lines of its diff to read first.
 func (p *printer) focusItem(rv *review.Review, f review.Focus, in string, grouped bool) {
 	if grouped {
 		p.printf("%s%s  %s\n", in, f.Name, at(f))
@@ -536,6 +543,7 @@ func (p *printer) focusItem(rv *review.Review, f review.Focus, in string, groupe
 		}
 		p.printf("%s    %s\n", in, text)
 	}
+	p.diff(diffOf(rv, f), in)
 }
 
 // plainName formats a name as it is, for text.

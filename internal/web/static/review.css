@@ -80,6 +80,24 @@ code, .code { font-family: 'JetBrains Mono', monospace; font-size: 12px; overflo
 .look-group .look-head .cap-path code { color: var(--text); }
 .look-members { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .look-member { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); }
+/* The lines an item changes that are to be read first: a number and a mark
+   beside each, under the lines enclosing the hunk. */
+.ld { display: flex; flex-direction: column; gap: 6px; margin-top: 5px; min-width: 0; }
+.ld-hunk { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); overflow: hidden; }
+.ld-within { padding: 3px 10px; border-bottom: 1px solid var(--line); background: var(--raised); color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ld-lines { overflow-x: auto; padding: 3px 0; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.55; }
+.ld-line { display: grid; grid-template-columns: 44px 16px max-content; width: max-content; min-width: 100%; color: var(--text-2); }
+.ld-n { padding-right: 8px; color: var(--muted); text-align: right; user-select: none; }
+.ld-op { color: var(--muted); user-select: none; }
+.ld-text { padding-right: 12px; white-space: pre; tab-size: 4; }
+.ld-line.add { background: rgb(111 207 151 / .11); color: var(--text); }
+.ld-line.add .ld-op { color: var(--added); }
+.ld-line.del { background: rgb(239 138 138 / .10); }
+.ld-line.del .ld-op { color: var(--deleted); }
+.ld-line.moved { color: var(--moved); }
+.ld-line.moved .ld-op { color: var(--moved); }
+.ld-more { align-self: flex-start; border: 0; background: none; padding: 2px 0; color: var(--accent); font-size: 12px; cursor: pointer; }
+.ld-more:hover { text-decoration: underline; }
 .look-note { padding: 7px 0; border-top: 1px solid var(--line); }
 .look-note:first-child { border-top: 0; padding-top: 2px; }
 .look-note code { font-size: 12px; }

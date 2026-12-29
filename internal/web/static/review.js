@@ -1,14 +1,14 @@
 'use strict';
 
 // The review page: what a merge request changes since its merge base with
-// the branch it goes into, optionally limited to folders. It opens on what
-// the diff does not show (the code it adds or edits that reaches the
-// network, files or other programs, the exported API it breaks, the
-// existing code it edits and who runs that code, the imports it starts),
-// then the packages it reaches, the code depending on what it changed, and
-// the changes, the edits of existing code in full and the new code and
-// tests folded away. What is reviewed lives in the URL, so a review can be
-// linked to.
+// the branch it goes into, optionally limited to folders. It opens on the
+// lines of the diff to read first, each with what the diff does not show
+// (the code it adds or edits that reaches the network, files or other
+// programs, the exported API it breaks, the existing code it edits and who
+// runs that code, the imports it starts), then the packages it reaches, the
+// code depending on what it changed, and the changes, the edits of existing
+// code in full and the new code and tests folded away. What is reviewed
+// lives in the URL, so a review can be linked to.
 //
 // Tracing what reaches outside the process takes capslock a while, so the
 // page shows the review first and asks for the trace after.
@@ -27,6 +27,8 @@ const state = {
   graphView: 'packages', // the relations drawn between "packages" or "functions"
   part: null,        // drawing functions, the index of the part open, if any
   fn: null,          // and the change index of the function of it open, if any
+  wholeDiffs: new Set(), // the changes in "Look here first" shown with all their lines, by index
+  kept: new Set(),   // the changes listed there before the trace came, by index
 };
 
 const LIST_ROWS = 40;
@@ -108,7 +110,7 @@ async function run() {
     if (!r.ok) throw new Error((await r.text()).trim() || `${r.status}`);
     const rv = await r.json();
     if (ctrl !== state.ctrl) return;
-    Object.assign(state, { rv, focus: null, showAll: new Set(), tracing: rv.traceable && !rv.traced, traceError: '', part: null, fn: null });
+    Object.assign(state, { rv, focus: null, showAll: new Set(), tracing: rv.traceable && !rv.traced, traceError: '', part: null, fn: null, wholeDiffs: new Set(), kept: new Set() });
     loading.hidden = true;
     $('out').hidden = false;
     render();
@@ -124,7 +126,8 @@ async function run() {
 
 // traceOutside asks for the review q again, traced with capslock, and puts
 // what reaches outside the process into "Look here first" and the order of
-// the changes, leaving the rest of the page as the reader left it.
+// the changes, leaving the rest of the page as the reader left it, and what
+// the list already showed on show.
 async function traceOutside(q, ctrl) {
   const traced = new URLSearchParams(q);
   traced.set('caps', '1');
@@ -135,16 +138,57 @@ async function traceOutside(q, ctrl) {
     if (ctrl !== state.ctrl) return;
     const cur = state.rv;
     if (rv.headHash === cur.headHash && rv.mergeBase === cur.mergeBase) {
-      Object.assign(cur, { focus: rv.focus, traced: rv.traced, warnings: rv.warnings });
+      keepShown(cur, rv);
+      Object.assign(cur, { focus: rv.focus, reading: rv.reading, traced: rv.traced, warnings: rv.warnings });
     }
   } catch (e) {
     if (e.name === 'AbortError' || ctrl !== state.ctrl) return;
     state.traceError = String(e.message || e);
   }
   state.tracing = false;
-  warnings();
-  look();
-  changes();
+  keepPlace(() => {
+    warnings();
+    look();
+    changes();
+  });
+}
+
+// keepShown keeps in rv, the review traced, what the page shows of it
+// untraced, was: the items listed, and the lines of each to read first. The
+// trace shares the lines out again over a longer list, which would take
+// away the code being read.
+function keepShown(was, rv) {
+  state.kept = new Set([...$('look').querySelectorAll('[data-change]')].map((el) => Number(el.dataset.change)));
+  const had = new Map((was.focus || []).filter((f) => f.diff).map((f) => [f.change, f.diff.hunks]));
+  const counted = new Set();
+  for (const f of rv.focus || []) {
+    const before = f.diff && had.get(f.change);
+    if (!before) continue;
+    let more = 0;
+    f.diff.hunks.forEach((x, i) => {
+      if (x.first || !before[i]?.first) return;
+      x.first = true;
+      more += x.lines.filter((l) => l.op === '+' || l.op === '-').length;
+    });
+    f.diff.shown += more;
+    if (!counted.has(f.change)) rv.reading.shown += more;
+    counted.add(f.change);
+  }
+}
+
+// keepPlace redraws with draw and scrolls so that the item of "Look here
+// first" being read, the first one not scrolled past, stays where it was on
+// the screen though others come before it. At the top of the list nothing is
+// being read yet, and the page stays at the top.
+function keepPlace(draw) {
+  const items = () => [...$('look').querySelectorAll('[data-change]')];
+  const scrolled = $('look').getBoundingClientRect().top < 0;
+  const at = scrolled && items().find((el) => el.getBoundingClientRect().bottom > 0);
+  const top = at ? at.getBoundingClientRect().top : 0;
+  draw();
+  if (!at) return;
+  const now = items().find((el) => el.dataset.change === at.dataset.change);
+  if (now) window.scrollBy(0, now.getBoundingClientRect().top - top);
 }
 
 // --- The report -------------------------------------------------------------
@@ -219,13 +263,14 @@ const LOOK_KIND = {
 // most first, the imports it starts and the warnings about the types it
 // touches. The code reaching outside that leaves the changed code by
 // the same call is listed under it. Past the first few, the edits and the
-// code reaching outside fold away. Above them it says whether capslock is
-// still tracing and what the history says of the review as a whole (see
+// code reaching outside fold away, but for those already on show when the
+// trace came. Above them it says whether capslock is still tracing and what the history says of the review as a whole (see
 // review.Review.HistoryNote), and below them what capslock found when it
 // found nothing, or how to have it.
 function look() {
   const rv = state.rv, fs = rv.focus || [];
   const items = [];
+  $('lookNote').textContent = lookNote(rv.reading);
   if (state.tracing) {
     items.push(h('li', { class: 'look-note look-tracing muted small', role: 'status' },
       h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Tracing with capslock which changes reach the network, files or other programs…'));
@@ -241,9 +286,9 @@ function look() {
     if (kind in shown && !all) {
       const n = Math.min(run.length, Math.max(0, LOOK_EDITS - shown[kind]));
       shown[kind] += n;
-      hidden[kind] += run.length - n;
-      if (!n) continue;
-      fit = run.slice(0, n);
+      fit = run.filter((f, i) => i < n || state.kept.has(f.change));
+      hidden[kind] += run.length - fit.length;
+      if (!fit.length) continue;
     }
     items.push(run.length > 1 ? lookGroup(fit, run) : lookItem(fit[0]));
   }
@@ -272,6 +317,14 @@ function look() {
   $('look').replaceChildren(...items);
 }
 
+// lookNote says how much of the diff the list shows, so that a reader knows
+// where it ends, and what comes with it.
+function lookNote(r) {
+  const beside = 'who runs the code it edits, what it reaches outside the process, the exported API it breaks and the imports it starts';
+  if (!r.shown) return `what the diff does not show: ${beside}`;
+  return `${r.shown.toLocaleString()} of the ${plural(r.changed, 'line')} it changes, those to read first, with what the diff does not show: ${beside}`;
+}
+
 // sameCall reports whether two steps are the same call, the same function
 // called on the same line, as review.Focus.SameExit compares exits.
 const sameCall = (a, b) => !!a && !!b && a.package === b.package && a.name === b.name && a.path === b.path && a.line === b.line;
@@ -290,7 +343,7 @@ function lookRuns(fs) {
 }
 
 function lookItem(f) {
-  return h('li', { class: `look-item l-${f.kind}` },
+  return h('li', { class: `look-item l-${f.kind}`, 'data-change': f.change >= 0 ? f.change : null },
     h('span', { class: 'look-kind' }, LOOK_KIND[f.kind] || f.kind),
     h('div', { class: 'look-body' }, ...lookBody(f, false)));
 }
@@ -326,12 +379,12 @@ function lookGroup(fs, run) {
       h('div', { class: 'look-head' }, h('span', { class: 'cap-path' }, ...pathNodes(from, elided)),
         h('span', { class: 'muted code' }, where)),
       h('div', { class: 'look-what' }, `${plural(run.length, 'change')} reach outside through `, ...detail),
-      h('ul', { class: 'look-members' }, ...fs.map((f) => h('li', { class: 'look-member' }, ...lookBody(f, true))))));
+      h('ul', { class: 'look-members' }, ...fs.map((f) => h('li', { class: 'look-member', 'data-change': f.change }, ...lookBody(f, true))))));
 }
 
 // lookBody is what an item says: its name and place, what the change does
-// to its paths, what changed, whom it reaches and how it reaches outside
-// the process. Grouped, its paths stop where the group's paths meet.
+// to its paths, what changed, whom it reaches, how it reaches outside the
+// process, and the lines to read. Grouped, its paths stop where the group's paths meet.
 function lookBody(f, grouped) {
   const rv = state.rv;
   const ch = f.change >= 0 ? rv.changes[f.change] : null;
@@ -354,7 +407,46 @@ function lookBody(f, grouped) {
     evidenceLine(f),
     historyLine(f),
     ...(f.capabilities || []).map((c) => capabilityLine(f, c, grouped)),
+    diffBlock(f),
   ];
+}
+
+// diffBlock draws the lines an item changes that are to be read first, as
+// review.Diff has them, with a button for the rest of them.
+function diffBlock(f) {
+  const d = f.diff;
+  if (!d) return null;
+  const box = h('div', { class: 'ld' });
+  const draw = () => {
+    const whole = state.wholeDiffs.has(f.change), rest = d.changed - d.shown;
+    const hunks = d.hunks.filter((x) => whole || x.first);
+    const label = whole ? 'show only the lines to read first' : d.shown ? `show ${plural(rest, 'more changed line')}` : `show its ${plural(rest, 'changed line')}`;
+    box.replaceChildren(
+      ...hunks.map(diffHunk),
+      ...(rest ? [h('button', {
+        class: 'ld-more', type: 'button', 'aria-expanded': String(whole),
+        onclick: () => {
+          if (whole) state.wholeDiffs.delete(f.change); else state.wholeDiffs.add(f.change);
+          draw();
+          box.querySelector('.ld-more').focus();
+        },
+      }, whole && !d.shown ? 'hide its changed lines' : label)] : []));
+  };
+  draw();
+  return box;
+}
+
+const DIFF_CLASS = { '+': 'add', '-': 'del', '>': 'moved', ' ': 'same' };
+
+// diffHunk draws a run of changed lines, each with its number after the
+// change, under the lines enclosing it.
+function diffHunk(x) {
+  return h('div', { class: 'ld-hunk' },
+    x.within.length ? h('div', { class: 'ld-within', title: x.within.join(' › ') }, x.within.join(' › ')) : null,
+    h('div', { class: 'ld-lines' }, x.lines.map((l) => h('div', { class: `ld-line ${DIFF_CLASS[l.op]}` },
+      h('span', { class: 'ld-n', title: l.new ? null : `line ${l.old} before the change` }, l.new || ''),
+      h('span', { class: 'ld-op' }, l.op),
+      h('span', { class: 'ld-text' }, l.text)))));
 }
 
 // capabilityLine says how an item reaches outside the process: "network

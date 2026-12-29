@@ -116,7 +116,7 @@ func outsideRank(name string) int {
 type Tracer struct {
 	// run runs capslock on the packages patterns match in the module at
 	// dir, in a checkout at root: capslock.Tool.Run, or a test's stand-in.
-	run func(ctx context.Context, dir, root string, patterns []string) (capslock.Result, error)
+	run func(ctx context.Context, dir, root string, patterns []string, dirOf capslock.DirOf) (capslock.Result, error)
 
 	mu    sync.Mutex
 	found map[string]*traced // by revision and packages
@@ -139,10 +139,11 @@ func NewTracer(tool *capslock.Tool) *Tracer {
 }
 
 // revision traces the packages at commit sha, given by module directory as
-// patterns relative to it: "./internal/git". A trace already done or
+// patterns relative to it: "./internal/git"; mods are the repository's
+// modules. A trace already done or
 // under way for the same packages is shared; one that failed is kept too,
 // unless it was cancelled.
-func (t *Tracer) revision(ctx context.Context, repo *git.Repo, sha string, pkgs map[string][]string) (map[string]capslock.Result, error) {
+func (t *Tracer) revision(ctx context.Context, repo *git.Repo, sha string, pkgs map[string][]string, mods modules) (map[string]capslock.Result, error) {
 	key := sha
 	for _, mod := range slices.Sorted(maps.Keys(pkgs)) {
 		key += "\x00" + mod + "\x00" + strings.Join(slices.Sorted(slices.Values(pkgs[mod])), ",")
@@ -150,7 +151,7 @@ func (t *Tracer) revision(ctx context.Context, repo *git.Repo, sha string, pkgs 
 	for {
 		tr, mine := t.claim(key)
 		if mine {
-			tr.res, tr.err = t.checkout(ctx, repo, sha, pkgs)
+			tr.res, tr.err = t.checkout(ctx, repo, sha, pkgs, mods)
 			if errors.Is(tr.err, context.Canceled) || errors.Is(tr.err, context.DeadlineExceeded) {
 				t.forget(key, tr)
 			}
@@ -201,7 +202,7 @@ func (t *Tracer) forget(key string, tr *traced) {
 }
 
 // checkout checks out commit sha and runs capslock in each module.
-func (t *Tracer) checkout(ctx context.Context, repo *git.Repo, sha string, pkgs map[string][]string) (map[string]capslock.Result, error) {
+func (t *Tracer) checkout(ctx context.Context, repo *git.Repo, sha string, pkgs map[string][]string, mods modules) (map[string]capslock.Result, error) {
 	dir, remove, err := repo.Checkout(ctx, sha)
 	if err != nil {
 		return nil, err
@@ -209,7 +210,7 @@ func (t *Tracer) checkout(ctx context.Context, repo *git.Repo, sha string, pkgs 
 	defer remove()
 	out := map[string]capslock.Result{}
 	for _, mod := range slices.Sorted(maps.Keys(pkgs)) {
-		res, err := t.run(ctx, filepath.Join(dir, filepath.FromSlash(mod)), dir, pkgs[mod])
+		res, err := t.run(ctx, filepath.Join(dir, filepath.FromSlash(mod)), dir, pkgs[mod], mods.dir)
 		if err != nil {
 			return nil, err
 		}
@@ -244,9 +245,9 @@ func (t *Tracer) trace(ctx context.Context, repo *git.Repo, rv *Review, in semdi
 		head, base       map[string]capslock.Result
 		headErr, baseErr error
 	)
-	wg.Go(func() { head, headErr = t.revision(ctx, repo, rv.HeadHash, headPkgs) })
+	wg.Go(func() { head, headErr = t.revision(ctx, repo, rv.HeadHash, headPkgs, mods) })
 	if len(basePkgs) > 0 {
-		wg.Go(func() { base, baseErr = t.revision(ctx, repo, rv.MergeBase, basePkgs) })
+		wg.Go(func() { base, baseErr = t.revision(ctx, repo, rv.MergeBase, basePkgs, mods) })
 	}
 	wg.Wait()
 	if headErr != nil {
@@ -454,12 +455,24 @@ func (m modules) add(pkgs map[string][]string, dir string) (string, bool) {
 // contains reports whether the package with import path pkg is one of the
 // repository's.
 func (m modules) contains(pkg string) bool {
-	for _, mod := range m {
-		if pkg == mod || strings.HasPrefix(pkg, mod+"/") {
-			return true
+	_, ok := m.dir(pkg)
+	return ok
+}
+
+// dir returns the repository directory of the package with import path pkg,
+// in the module with the longest path it starts with, and false when it is
+// not one of the repository's.
+func (m modules) dir(pkg string) (string, bool) {
+	in, found := "", false
+	for d, mod := range m {
+		if (pkg == mod || strings.HasPrefix(pkg, mod+"/")) && (!found || len(mod) > len(m[in])) {
+			in, found = d, true
 		}
 	}
-	return false
+	if !found {
+		return "", false
+	}
+	return path.Join(in, strings.TrimPrefix(pkg, m[in])), true
 }
 
 // packageNames returns the function naming a package by its import path:
