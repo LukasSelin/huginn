@@ -53,20 +53,18 @@
   <div id="out" class="out" hidden>
     <section class="summary" aria-label="Summary">
       <p class="eyebrow" id="what"></p>
-      <h1 class="headline" id="headline"></h1>
+      <p class="headline" id="headline"></p>
       <div class="kinds" id="kinds"></div>
       <ul class="warnings small muted" id="warnings" hidden></ul>
     </section>
 
-    <section class="tiles" id="tiles" aria-label="Key numbers"></section>
+    <div class="ck" id="check"></div>
 
-    <section class="panel look" aria-labelledby="lookTitle">
-      <div class="titlerow">
-        <h2 class="h2" id="lookTitle">Look here first</h2>
-        <span class="muted small" id="lookNote"></span>
-      </div>
-      <ol class="look-list" id="look"></ol>
-    </section>
+    <details class="deep" id="deep">
+      <summary><h2 class="h2">Everything behind it</h2> <span class="muted small">the packages and calls it reaches, every change with its callers and paths, the types it touches and the files</span></summary>
+      <div class="out">
+
+    <section class="tiles" id="tiles" aria-label="Key numbers"></section>
 
     <section class="panel graph" aria-labelledby="graphTitle">
       <div class="titlerow">
@@ -125,9 +123,12 @@
       <summary><h2 class="h2" id="filesTitle">Files</h2> <span class="muted small" id="filesNote"></span></summary>
       <div class="scroll"><table class="data" id="files"></table></div>
     </details>
+      </div>
+    </details>
   </div>
 </main>
 <script src="common.js"></script>
+<script src="checklist.js"></script>
 <script src="review.js"></script>
 </body>
 </html>

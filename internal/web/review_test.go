@@ -28,6 +28,12 @@ func TestReviewAPI(t *testing.T) {
 	if len(rv.Changes) != 1 || rv.Changes[0].Name != "util.Min" || rv.Changes[0].Kind != "added" {
 		t.Errorf("changes = %+v", rv.Changes)
 	}
+	// It is on the checklist, whose lists the page always gets.
+	if c := rv.Checklist; c == nil || len(c.Stack) == 0 || len(c.Packages) != 1 || len(c.Changes) != 1 || c.Changes[0].Diff == nil || c.Files == nil {
+		t.Errorf("checklist = %+v", c)
+	} else if p := c.Packages[0]; p.Package != "example.com/shop/util" || len(p.First)+len(p.Rest) != 1 || p.Rest == nil || p.Tests == nil || p.Notes == nil || p.Outside == nil {
+		t.Errorf("part = %+v", p)
+	}
 	// The new function's flow is an outline.
 	if p := rv.Paths; len(p) != 1 || p[0].Kind != "new" || p[0].Verdict != "1 decision · 2 ways out" ||
 		len(p[0].Hunks) != 1 || len(p[0].Hunks[0].Steps) != 2 || p[0].Hunks[0].Steps[0].Text != "if a < b → return a" || p[0].Exits == nil {

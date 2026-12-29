@@ -764,22 +764,39 @@ merge request's branch, the branch it goes into and any folders (each
 field suggests what the repository has), and the page reviews it without
 waiting for the history to be indexed. What it reviews is kept in the
 address, as `/review?head=feature&path=services/billing`, so a review can be
-shared or bookmarked. The page opens on the same order as the report: the
-key numbers, counting production code, then *Look here first*, whose
-symbols lead to their changes. Under each item are the lines to read
-first, with a button for the others it changes. With capslock on `PATH` when `huginn serve`
-starts (and without `-caps=false`), the page shows the review at once and
-then traces what reaches outside the process, adding those paths to the
-top of *Look here first* when capslock is done. What the list already
-showed stays, the items and their lines, and the one being read does not
-move, so the page may then show more than 120 lines; what it traced is kept, so
-a merge base many reviews share is traced once. Each function on the
-list says what the tests say of it (see
-[What the tests say](#what-the-tests-say)), and a review asked for once
-the history is indexed also says, on each edit of existing code the
-history moved, why (see [What the history says](#what-the-history-says));
-the line's tooltip has the counts, and what the history says of the review
-as a whole is at the top of the list. Under it, a diagram lays the packages out
+shared or bookmarked.
+
+The page opens on a checklist: everything the merge request changes, split
+into one part for each package it touches and one for the files that are
+not Go, so that a reviewer who has been through it has seen the whole
+change. On the left is a map of the codebase in its layers, every package
+on it and the parts numbered in the order to check them, the bottom layer
+first, so that each part uses only what was checked before it. On the right
+is the part being checked: what the package is for, up to four changes to
+read first, the imports it starts, then the rest of its changes, the lines
+changed outside declarations and its tests. The changes to read first are
+those *Look here first* of the report ranks highest in that package, then
+new functions no test calls. Each has its comment, what the tests say of it
+(see [What the tests say](#what-the-tests-say)), whom it reaches, its code
+when asked for, and, once the history is indexed, what the history says of
+it (see [What the history says](#what-the-history-says)). *Raise* turns a
+change into a question for its author. When every part is checked, the page
+lists the questions, to copy into the merge request, and what the approval
+rests on: which changed functions no test calls, how much of the code was
+opened, and what huginn does not know, such as whether CI passed. What was
+checked, opened and raised is kept in the browser for the commits
+reviewed; a new commit starts over.
+
+With capslock on `PATH` when `huginn serve` starts (and without
+`-caps=false`), the page shows the review at once and then traces what
+reaches outside the process, adding what capslock finds after the changes
+each part already showed. A part checked before that is to be checked again
+if code in it reaches outside. What it traced is kept, so a merge base many
+reviews share is traced once.
+
+*Everything behind it*, folded away under the checklist, has the key
+numbers, counting production code, and the lists the parts lead to. First,
+a diagram lays the packages out
 in three columns: in the middle what changed (with folders, the packages in
 them), on the left the packages that call into it, and on the right those
 it uses. Its lines are the calls into what changed, weighted by call sites,

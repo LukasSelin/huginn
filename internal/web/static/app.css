@@ -104,6 +104,7 @@ a.btn:hover { border-color: var(--accent); color: var(--text); }
 
 @media (max-width: 480px) {
   .top { padding: 12px 16px; }
+  .views { max-width: 100%; overflow-x: auto; }
   .views a { padding: 7px 10px; }
 }
 

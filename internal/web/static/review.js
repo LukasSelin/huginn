@@ -2,13 +2,11 @@
 
 // The review page: what a merge request changes since its merge base with
 // the branch it goes into, optionally limited to folders. It opens on the
-// lines of the diff to read first, each with what the diff does not show
-// (the code it adds or edits that reaches the network, files or other
-// programs, the exported API it breaks, the existing code it edits and who
-// runs that code, the imports it starts), then the packages it reaches, the
-// code depending on what it changed, and the changes, the edits of existing
-// code in full and the new code and tests folded away. What is reviewed
-// lives in the URL, so a review can be linked to.
+// checklist (see checklist.js): everything the change touches, split into
+// parts on a map of the codebase, to check off one by one. Behind it, folded
+// away, are the packages it reaches, the code depending on what it changed
+// and every change with its callers and paths. What is reviewed lives in the
+// URL, so a review can be linked to.
 //
 // Tracing what reaches outside the process takes capslock a while, so the
 // page shows the review first and asks for the trace after.
@@ -24,15 +22,13 @@ const state = {
   ctrl: null,        // aborts the review being fetched, and its trace
   tracing: false,    // capslock is tracing the review on show
   traceError: '',    // why asking for the trace failed
+  checks: null,      // where the reader is in the checklist: see openChecks
   graphView: 'packages', // the relations drawn between "packages" or "functions"
   part: null,        // drawing functions, the index of the part open, if any
   fn: null,          // and the change index of the function of it open, if any
-  wholeDiffs: new Set(), // the changes in "Look here first" shown with all their lines, by index
-  kept: new Set(),   // the changes listed there before the trace came, by index
 };
 
 const LIST_ROWS = 40;
-const LOOK_EDITS = 6; // edits of existing code, and changes reaching outside, in "Look here first" before the rest fold away
 const REACH_NAMES = 3;
 const PATH_NAMES = 6; // calls named on a path out of the process
 const shortHash = (s) => s.slice(0, 7);
@@ -110,7 +106,8 @@ async function run() {
     if (!r.ok) throw new Error((await r.text()).trim() || `${r.status}`);
     const rv = await r.json();
     if (ctrl !== state.ctrl) return;
-    Object.assign(state, { rv, focus: null, showAll: new Set(), tracing: rv.traceable && !rv.traced, traceError: '', part: null, fn: null, wholeDiffs: new Set(), kept: new Set() });
+    Object.assign(state, { rv, focus: null, showAll: new Set(), tracing: rv.traceable && !rv.traced, traceError: '', part: null, fn: null });
+    openChecks();
     loading.hidden = true;
     $('out').hidden = false;
     render();
@@ -125,9 +122,8 @@ async function run() {
 }
 
 // traceOutside asks for the review q again, traced with capslock, and puts
-// what reaches outside the process into "Look here first" and the order of
-// the changes, leaving the rest of the page as the reader left it, and what
-// the list already showed on show.
+// what reaches outside the process into the checklist and the order of the
+// changes, leaving the rest of the page as the reader left it.
 async function traceOutside(q, ctrl) {
   const traced = new URLSearchParams(q);
   traced.set('caps', '1');
@@ -138,8 +134,8 @@ async function traceOutside(q, ctrl) {
     if (ctrl !== state.ctrl) return;
     const cur = state.rv;
     if (rv.headHash === cur.headHash && rv.mergeBase === cur.mergeBase) {
-      keepShown(cur, rv);
-      Object.assign(cur, { focus: rv.focus, reading: rv.reading, traced: rv.traced, warnings: rv.warnings });
+      mergeTrace(cur.checklist, rv);
+      Object.assign(cur, { focus: rv.focus, traced: rv.traced, warnings: rv.warnings });
     }
   } catch (e) {
     if (e.name === 'AbortError' || ctrl !== state.ctrl) return;
@@ -148,46 +144,22 @@ async function traceOutside(q, ctrl) {
   state.tracing = false;
   keepPlace(() => {
     warnings();
-    look();
+    checklist();
     changes();
   });
 }
 
-// keepShown keeps in rv, the review traced, what the page shows of it
-// untraced, was: the items listed, and the lines of each to read first. The
-// trace shares the lines out again over a longer list, which would take
-// away the code being read.
-function keepShown(was, rv) {
-  state.kept = new Set([...$('look').querySelectorAll('[data-change]')].map((el) => Number(el.dataset.change)));
-  const had = new Map((was.focus || []).filter((f) => f.diff).map((f) => [f.change, f.diff.hunks]));
-  const counted = new Set();
-  for (const f of rv.focus || []) {
-    const before = f.diff && had.get(f.change);
-    if (!before) continue;
-    let more = 0;
-    f.diff.hunks.forEach((x, i) => {
-      if (x.first || !before[i]?.first) return;
-      x.first = true;
-      more += x.lines.filter((l) => l.op === '+' || l.op === '-').length;
-    });
-    f.diff.shown += more;
-    if (!counted.has(f.change)) rv.reading.shown += more;
-    counted.add(f.change);
-  }
-}
-
-// keepPlace redraws with draw and scrolls so that the item of "Look here
-// first" being read, the first one not scrolled past, stays where it was on
-// the screen though others come before it. At the top of the list nothing is
-// being read yet, and the page stays at the top.
+// keepPlace redraws with draw and scrolls so that what is being read in the
+// checklist, the first item not scrolled past, stays where it was on the
+// screen though the items before it say more. At the top of the page
+// nothing is being read yet, and it stays there.
 function keepPlace(draw) {
-  const items = () => [...$('look').querySelectorAll('[data-change]')];
-  const scrolled = $('look').getBoundingClientRect().top < 0;
-  const at = scrolled && items().find((el) => el.getBoundingClientRect().bottom > 0);
+  const items = () => [...$('check').querySelectorAll('[data-item]')];
+  const at = window.scrollY > 0 && items().find((el) => el.getBoundingClientRect().bottom > 0);
   const top = at ? at.getBoundingClientRect().top : 0;
   draw();
   if (!at) return;
-  const now = items().find((el) => el.dataset.change === at.dataset.change);
+  const now = items().find((el) => el.dataset.item === at.dataset.item);
   if (now) window.scrollBy(0, now.getBoundingClientRect().top - top);
 }
 
@@ -200,8 +172,8 @@ function render() {
   $('headline').textContent = rv.headline;
   $('kinds').replaceChildren(...KINDS.filter(([k]) => rv.counts[k]).map(([k, label]) => h('span', {}, mark(k), `${label} ${rv.counts[k]}`)));
   warnings();
+  checklist();
   tiles();
-  look();
   graphHead();
   drawGraph();
   seams();
@@ -251,190 +223,7 @@ function tiles() {
     h('strong', {}, x.n.toLocaleString()), h('span', { class: 'label' }, x.label), h('span', { class: 'sub' }, x.sub))));
 }
 
-// --- Look here first ---------------------------------------------------------
-
-const LOOK_KIND = {
-  external: 'External', breaking: 'Breaks API', behavior: 'Edits', dependency: 'New import', structure: 'Blocks',
-};
-
-// look lists what the review says to look at first, as review.Focus has it:
-// the code the change adds or edits that reaches outside the process, the
-// exported API it breaks, the edits of existing code, the largest reaching
-// most first, the imports it starts and the warnings about the types it
-// touches. The code reaching outside that leaves the changed code by
-// the same call is listed under it. Past the first few, the edits and the
-// code reaching outside fold away, but for those already on show when the
-// trace came. Above them it says whether capslock is still tracing and what the history says of the review as a whole (see
-// review.Review.HistoryNote), and below them what capslock found when it
-// found nothing, or how to have it.
-function look() {
-  const rv = state.rv, fs = rv.focus || [];
-  const items = [];
-  $('lookNote').textContent = lookNote(rv.reading);
-  if (state.tracing) {
-    items.push(h('li', { class: 'look-note look-tracing muted small', role: 'status' },
-      h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Tracing with capslock which changes reach the network, files or other programs…'));
-  }
-  if (rv.historyNote) {
-    items.push(h('li', { class: 'look-note look-history-note muted small' }, h('span', { class: 'tag' }, 'history'), rv.historyNote));
-  }
-  const all = state.showAll.has('look');
-  const shown = { external: 0, behavior: 0 }, hidden = { external: 0, behavior: 0 };
-  for (const run of lookRuns(fs)) {
-    const kind = run[0].kind;
-    let fit = run;
-    if (kind in shown && !all) {
-      const n = Math.min(run.length, Math.max(0, LOOK_EDITS - shown[kind]));
-      shown[kind] += n;
-      fit = run.filter((f, i) => i < n || state.kept.has(f.change));
-      hidden[kind] += run.length - fit.length;
-      if (!fit.length) continue;
-    }
-    items.push(run.length > 1 ? lookGroup(fit, run) : lookItem(fit[0]));
-  }
-  const left = [
-    hidden.external ? `${plural(hidden.external, 'more change')} reaching outside the process` : '',
-    hidden.behavior ? `${plural(hidden.behavior, 'more edit')} of existing code` : '',
-  ].filter(Boolean);
-  if (!all && left.length) {
-    items.push(h('li', { class: 'look-more' }, h('button', {
-      class: 'more', type: 'button', onclick: () => { state.showAll.add('look'); look(); },
-    }, `and ${left.join(' and ')}`)));
-  }
-  if (!fs.length) {
-    items.push(h('li', { class: 'look-empty muted small' },
-      'Nothing beyond new code: no existing code is edited and no import between packages starts.'));
-  }
-  if (rv.traced && !fs.some((f) => f.kind === 'external')) {
-    items.push(h('li', { class: 'look-note muted small' },
-      'Traced with capslock: nothing the change adds or edits reaches the network, files or other programs.'));
-  } else if (state.traceError) {
-    items.push(h('li', { class: 'look-note look-error small' }, `Could not trace with capslock: ${state.traceError}`));
-  } else if (!rv.traceable) {
-    items.push(h('li', { class: 'look-note muted small' }, 'To see which changes reach the network, files or other programs, install capslock (',
-      h('code', {}, 'go install github.com/google/capslock/cmd/capslock@latest'), ') and restart huginn serve.'));
-  }
-  $('look').replaceChildren(...items);
-}
-
-// lookNote says how much of the diff the list shows, so that a reader knows
-// where it ends, and what comes with it.
-function lookNote(r) {
-  const beside = 'who runs the code it edits, what it reaches outside the process, the exported API it breaks and the imports it starts';
-  if (!r.shown) return `what the diff does not show: ${beside}`;
-  return `${r.shown.toLocaleString()} of the ${plural(r.changed, 'line')} it changes, those to read first, with what the diff does not show: ${beside}`;
-}
-
-// sameCall reports whether two steps are the same call, the same function
-// called on the same line, as review.Focus.SameExit compares exits.
-const sameCall = (a, b) => !!a && !!b && a.package === b.package && a.name === b.name && a.path === b.path && a.line === b.line;
-
-// lookRuns cuts the focus into runs: each item reaching outside the process
-// with those right after it sharing its exit, as the review orders them,
-// and every other item alone.
-function lookRuns(fs) {
-  const runs = [];
-  for (const f of fs) {
-    const last = runs[runs.length - 1];
-    if (last && sameCall(last[0].exit, f.exit)) last.push(f);
-    else runs.push([f]);
-  }
-  return runs;
-}
-
-function lookItem(f) {
-  return h('li', { class: `look-item l-${f.kind}`, 'data-change': f.change >= 0 ? f.change : null },
-    h('span', { class: 'look-kind' }, LOOK_KIND[f.kind] || f.kind),
-    h('div', { class: 'look-body' }, ...lookBody(f, false)));
-}
-
-// lookGroup lists the items leaving the changed code by the same call
-// together, as cmd/huginn's exitText and exitDetail say them: from the
-// function where their paths meet (through) on to the capability, and
-// where that function is declared, or from the call and where it is made
-// when there is none; how many of the changes (run) reach outside through
-// it, and where the path leaves the changed code and the repository's;
-// then each item shown (fs), its path stopping where they meet.
-function lookGroup(fs, run) {
-  const first = run[0].capabilities[0];
-  const exit = first.path[first.leavesChange], leave = first.path[first.leaves];
-  let from = first.path.slice(first.leavesChange), elided = first.elided, where = `${exit.path}:${exit.line}`;
-  const met = run.find((f) => f.capabilities[0].throughAt >= 0);
-  if (met) {
-    const c = met.capabilities[0];
-    from = c.path.slice(c.throughAt);
-    elided = c.elided;
-  }
-  const own = run.find((f) => f.capabilities[0].throughAt === 0);
-  if (own) where = `${own.path}:${own.line}`;
-  const at = (s) => h('code', {}, `${s.path}:${s.line}`);
-  const differ = !sameCall(exit, leave);
-  let detail;
-  if (!run[0].through) detail = ['this call', ...(differ ? [', leaving the repository’s code at ', at(leave)] : [])];
-  else if (differ) detail = ['it, leaving the changed code at ', at(exit), ' and the repository’s at ', at(leave)];
-  else detail = ['it, leaving the repository’s code at ', at(leave)];
-  return h('li', { class: 'look-item l-external look-group' },
-    h('span', { class: 'look-kind' }, LOOK_KIND.external),
-    h('div', { class: 'look-body' },
-      h('div', { class: 'look-head' }, h('span', { class: 'cap-path' }, ...pathNodes(from, elided)),
-        h('span', { class: 'muted code' }, where)),
-      h('div', { class: 'look-what' }, `${plural(run.length, 'change')} reach outside through `, ...detail),
-      h('ul', { class: 'look-members' }, ...fs.map((f) => h('li', { class: 'look-member', 'data-change': f.change }, ...lookBody(f, true))))));
-}
-
-// lookBody is what an item says: its name and place, what the change does
-// to its paths, what changed, whom it reaches, how it reaches outside the
-// process, and the lines to read. Grouped, its paths stop where the group's paths meet.
-function lookBody(f, grouped) {
-  const rv = state.rv;
-  const ch = f.change >= 0 ? rv.changes[f.change] : null;
-  let name;
-  if (f.kind === 'dependency') {
-    const [from, to] = f.name.split(' → ');
-    name = h('span', {}, pkgCode(from), ' → ', pkgCode(to));
-  } else if (ch) {
-    name = h('a', { href: `#ch-${f.change}`, onclick: (ev) => { ev.preventDefault(); showChange(f.change); } }, h('code', {}, f.name));
-  } else {
-    name = h('code', {}, f.name);
-  }
-  const where = f.line ? `${f.path}:${f.line}` : f.path;
-  const p = f.change >= 0 ? pathsOf(f.change) : null;
-  return [
-    h('div', { class: 'look-head' }, name, where ? h('span', { class: 'muted code' }, where) : null),
-    p ? verdictLine(p, 'look-verdict') : null,
-    h('div', { class: 'look-what' }, f.what, f.why ? h('span', { class: 'why' }, ` · ${f.why}`) : null),
-    reachLine(f, ch),
-    evidenceLine(f),
-    historyLine(f),
-    ...(f.capabilities || []).map((c) => capabilityLine(f, c, grouped)),
-    diffBlock(f),
-  ];
-}
-
-// diffBlock draws the lines an item changes that are to be read first, as
-// review.Diff has them, with a button for the rest of them.
-function diffBlock(f) {
-  const d = f.diff;
-  if (!d) return null;
-  const box = h('div', { class: 'ld' });
-  const draw = () => {
-    const whole = state.wholeDiffs.has(f.change), rest = d.changed - d.shown;
-    const hunks = d.hunks.filter((x) => whole || x.first);
-    const label = whole ? 'show only the lines to read first' : d.shown ? `show ${plural(rest, 'more changed line')}` : `show its ${plural(rest, 'changed line')}`;
-    box.replaceChildren(
-      ...hunks.map(diffHunk),
-      ...(rest ? [h('button', {
-        class: 'ld-more', type: 'button', 'aria-expanded': String(whole),
-        onclick: () => {
-          if (whole) state.wholeDiffs.delete(f.change); else state.wholeDiffs.add(f.change);
-          draw();
-          box.querySelector('.ld-more').focus();
-        },
-      }, whole && !d.shown ? 'hide its changed lines' : label)] : []));
-  };
-  draw();
-  return box;
-}
+// --- What is said of a change --------------------------------------------------
 
 const DIFF_CLASS = { '+': 'add', '-': 'del', '>': 'moved', ' ': 'same' };
 
@@ -452,21 +241,14 @@ function diffHunk(x) {
 // capabilityLine says how an item reaches outside the process: "network
 // new  http.Get → … → net.(*Dialer).DialContext  payments/payments.go:6",
 // the place being where the call leaving the repository's code is made.
-// Grouped with the items sharing the call it leaves the changed code by,
-// the path stops where their paths meet, or at the call when it does not
-// pass there.
-function capabilityLine(f, c, grouped) {
-  let steps = c.path, elided = c.elided, leave = c.leaves >= 0 ? c.path[c.leaves] : null;
-  if (grouped && c.leavesChange >= 0 && sameCall(c.path[c.leavesChange], f.exit)) {
-    steps = c.path.slice(0, (c.throughAt >= 0 ? c.throughAt : c.leavesChange) + 1);
-    elided = 0;
-    leave = null;
-  }
+function capabilityLine(f, c) {
+  const leave = c.leaves >= 0 ? c.path[c.leaves] : null;
+  let steps = c.path;
   if (steps.length && steps[0].name === f.name) steps = steps.slice(1); // the item itself, unless a function literal of it
   return h('div', { class: 'look-cap small' },
     h('span', { class: `cap${c.new ? ' new' : ''}`, title: c.name }, c.label),
     c.new ? h('span', { class: 'tag new', title: 'not reached at the merge base' }, 'new') : null,
-    h('span', { class: 'cap-path' }, ...pathNodes(steps, elided)),
+    h('span', { class: 'cap-path' }, ...pathNodes(steps, c.elided)),
     leave ? h('span', { class: 'muted code' }, `${leave.path}:${leave.line}`) : null);
 }
 
@@ -530,8 +312,8 @@ function historyLine(f) {
     h('span', { class: 'tag' }, 'history'), hs.notes.join(' · '));
 }
 
-// showChange scrolls to a change's card, showing every package first if
-// the one picked in the graph hides it.
+// showChange scrolls to a change's card behind the checklist, showing every
+// package first if the one picked in the graph hides it.
 function showChange(i) {
   let card = $(`ch-${i}`);
   if (!card && state.focus) {
@@ -2088,7 +1870,7 @@ function relations() {
 const isTestFile = (c) => c.path.endsWith('_test.go') || (c.oldPath || '').endsWith('_test.go');
 
 // changes lists the changes in three groups: the edits of existing
-// production code in full, in the order "Look here first" ranks them; the
+// production code in full, in the order the review ranks them; the
 // new code by file; and the changes to tests. The last two are folded
 // away, since the merge request's diff shows them whole.
 function changes() {
@@ -2324,13 +2106,19 @@ document.addEventListener('keydown', (ev) => {
     ev.preventDefault();
   }
 });
+// Folded away the graph has no width to be laid out in.
+$('deep').addEventListener('toggle', () => { if (state.rv && $('deep').open) drawGraph(); });
 $('outsideOnly').addEventListener('change', (ev) => { state.outsideOnly = ev.target.checked; impact(); });
 $('withTests').addEventListener('change', (ev) => { state.withTests = ev.target.checked; impact(); });
 window.addEventListener('popstate', () => { readURL(); run(); });
 let resizing = 0;
 window.addEventListener('resize', () => {
   clearTimeout(resizing);
-  resizing = setTimeout(() => { if (state.rv) drawGraph(); }, 150);
+  resizing = setTimeout(() => {
+    if (!state.rv) return;
+    if ($('deep').open) drawGraph();
+    if (checksNarrow() !== state.checks.narrow) keepPlace(checklist);
+  }, 150);
 });
 
 try { setGraphView(localStorage.getItem(GRAPH_KEY)); } catch { /* the graph of packages */ }

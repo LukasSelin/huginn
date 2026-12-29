@@ -3,6 +3,7 @@ package ast
 import (
 	"fmt"
 	goast "go/ast"
+	"go/doc"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -22,6 +23,9 @@ func ParseSource(path string, src []byte) (*File, error) {
 	}
 
 	out := &File{Path: path, Package: f.Name.Name, Generated: goast.IsGenerated(f), Imports: fileImports(f)}
+	if f.Doc != nil {
+		out.Doc = strings.Clone(new(doc.Package).Synopsis(f.Doc.Text()))
+	}
 	imports := map[string]string{}
 	for _, im := range out.Imports {
 		if name := im.LocalName(); name != "_" && name != "." {
