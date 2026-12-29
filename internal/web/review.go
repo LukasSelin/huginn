@@ -37,6 +37,8 @@ type reviewJSON struct {
 	Parts  []partJSON        `json:"parts"`
 	Layers *changeLayersJSON `json:"layers"`
 
+	Checklist *checklistJSON `json:"checklist"`
+
 	// Indexed says the history was indexed, so the types' change coupling
 	// was looked for.
 	Indexed bool `json:"indexed"`
@@ -122,11 +124,15 @@ func diffOf(d *review.Diff) *diffJSON {
 	if d == nil {
 		return nil
 	}
-	out := &diffJSON{Hunks: make([]diffHunkJSON, len(d.Hunks)), Changed: d.Changed, Shown: d.Shown}
-	for i, h := range d.Hunks {
-		out.Hunks[i] = diffHunkJSON{First: h.First, Within: orEmpty(h.Within), Lines: make([]diffLineJSON, len(h.Lines))}
+	return &diffJSON{Hunks: hunksJSON(d.Hunks), Changed: d.Changed, Shown: d.Shown}
+}
+
+func hunksJSON(hs []review.DiffHunk) []diffHunkJSON {
+	out := make([]diffHunkJSON, len(hs))
+	for i, h := range hs {
+		out[i] = diffHunkJSON{First: h.First, Within: orEmpty(h.Within), Lines: make([]diffLineJSON, len(h.Lines))}
 		for j, l := range h.Lines {
-			out.Hunks[i].Lines[j] = diffLineJSON(l)
+			out[i].Lines[j] = diffLineJSON(l)
 		}
 	}
 	return out
@@ -166,6 +172,13 @@ type evidenceJSON struct {
 	Nearby  bool    `json:"nearby"`
 	Factor  float64 `json:"factor"`
 	Note    string  `json:"note"`
+}
+
+func evidenceOf(ev *review.TestEvidence) *evidenceJSON {
+	if ev == nil {
+		return nil
+	}
+	return &evidenceJSON{Calling: ev.Calling, Changed: ev.Changed, Nearby: ev.Nearby, Factor: ev.Factor, Note: ev.Note}
 }
 
 // capabilityJSON is a way out of the process, as review.Capability has it:
@@ -221,9 +234,7 @@ func focusesJSON(fs []review.Focus) []focusJSON {
 				out[i].History.Missing = append(out[i].History.Missing, coChangeJSON(m))
 			}
 		}
-		if ev := f.Evidence; ev != nil {
-			out[i].Evidence = &evidenceJSON{Calling: ev.Calling, Changed: ev.Changed, Nearby: ev.Nearby, Factor: ev.Factor, Note: ev.Note}
-		}
+		out[i].Evidence = evidenceOf(f.Evidence)
 		if s := f.Through; s.Name != "" {
 			out[i].Through = &stepJSON{Package: s.Package, Name: s.Name}
 		}
@@ -407,6 +418,7 @@ func newReviewJSON(rv *review.Review) *reviewJSON {
 		Paths:       pathsListJSON(rv.Paths),
 		Parts:       partsJSON(rv.Parts),
 		Layers:      changeLayersOf(rv.Layers),
+		Checklist:   checklistOf(rv.Checklist),
 	}
 }
 
@@ -425,9 +437,9 @@ func typesJSON(ts []review.TypeReview) []typeJSON {
 }
 
 // orEmpty returns ss, or an empty slice for nil, which encodes as [].
-func orEmpty(ss []string) []string {
+func orEmpty[T any](ss []T) []T {
 	if ss == nil {
-		return []string{}
+		return []T{}
 	}
 	return ss
 }
@@ -472,6 +484,7 @@ func (a *repoAPI) reviewAPI(load func() *index) http.HandlerFunc {
 			Head:             strings.TrimSpace(q.Get("head")),
 			Scope:            scope,
 			IncludeGenerated: a.generated,
+			Checklist:        true,
 		}
 		ix := load()
 		if ix != nil {

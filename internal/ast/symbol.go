@@ -98,7 +98,8 @@ func (s *Symbol) QualifiedName() string {
 type File struct {
 	Path      string
 	Package   string
-	Generated bool // carries a "Code generated ... DO NOT EDIT." header
+	Generated bool   // carries a "Code generated ... DO NOT EDIT." header
+	Doc       string // the first sentence of the package's documentation, if it is in this file
 	Imports   []Import
 	Symbols   []*Symbol
 }

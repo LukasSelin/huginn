@@ -50,6 +50,10 @@ type Options struct {
 	// DiffLines is how many lines of diff the focus shows to read first: 0
 	// for the default, DiffLines, and less for none.
 	DiffLines int
+
+	// Checklist asks for Review.Checklist. It holds every changed line, so
+	// it is left out unless a reader can fold it away.
+	Checklist bool
 }
 
 // Review is a merge request's report, with what it was compared against.
@@ -93,6 +97,10 @@ type Review struct {
 	// Layers places the packages the change touches on the layers of the
 	// whole codebase on either side of it; nil when it touches none.
 	Layers *Layers
+
+	// Checklist is everything the merge request changes, to check off
+	// package by package; nil unless Options asks for it.
+	Checklist *Checklist `json:",omitempty"`
 
 	// Traced says capslock traced the functions the change adds or edits,
 	// so those missing from the focus's FocusExternal items reach nothing
@@ -176,6 +184,11 @@ func Build(ctx context.Context, repo *git.Repo, opts Options) (*Review, error) {
 	rv.Reading = readingOf(rv.Report, rv.Focus)
 	rv.Parts = parts(rv.Report)
 	rv.Layers = layersOf(rv.Report, semdiff.TreeBefore(in.Tree, in.Files), in.Tree, semdiff.PackagePaths(in.GoMod))
+	if opts.Checklist {
+		if rv.Checklist, err = checklist(ctx, repo, rv, rg, in, ch); err != nil {
+			return nil, err
+		}
+	}
 	for _, err := range rg.ParseErrors {
 		rv.Warnings = append(rv.Warnings, err.Error())
 	}

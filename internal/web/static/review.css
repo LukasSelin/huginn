@@ -22,7 +22,7 @@
 
 .out { display: flex; flex-direction: column; gap: 18px; }
 .summary { display: flex; flex-direction: column; gap: 8px; }
-.summary .headline { font-family: 'Newsreader', Georgia, serif; font-size: 30px; font-weight: 500; line-height: 1.2; }
+.summary .headline { font-size: 16px; }
 .kinds { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--text-2); }
 .kinds span { display: inline-flex; align-items: center; gap: 6px; }
 .warn { margin: 0; padding: 8px 12px; border: 1px solid var(--signature); border-radius: 8px; background: var(--accent-bg); color: var(--text); font-size: 13px; }
@@ -39,34 +39,14 @@ code, .code { font-family: 'JetBrains Mono', monospace; font-size: 12px; overflo
 .tile.t-removed { border-top-color: var(--deleted); }
 .tile.t-api { border-top-color: var(--signature); }
 
-.panel.graph, .impact, .rels, .changes, .look { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.panel.graph, .impact, .rels, .changes { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
-/* What to look at first: a kind on the left, then the symbol, what changed
-   and whom it reaches. */
-.look { border-color: var(--line-strong); }
-.look-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
-.look-item { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
-.look-item:first-child { border-top: 0; padding-top: 2px; }
-.look-kind { align-self: start; margin-top: 1px; padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 4px; font-size: 11px; font-weight: 600; text-align: center; white-space: nowrap; }
-.l-external .look-kind { border-color: var(--deleted); color: var(--deleted); }
-.l-breaking .look-kind { border-color: var(--signature); color: var(--signature); }
-.l-behavior .look-kind { border-color: var(--body); color: var(--body); }
-.l-dependency .look-kind { border-color: var(--added); color: var(--added); }
-.l-structure .look-kind { border-color: var(--renamed); color: var(--renamed); }
-.look-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.look-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.look-head > a, .look-head > code, .look-head > span:first-child { font-size: 13px; }
-.look-head a { text-decoration: none; }
-.look-head a code { font-size: 13px; color: var(--text); border-bottom: 1px dotted var(--muted); }
-.look-head a:hover code { color: var(--accent); border-bottom-color: var(--accent); }
-.look-what { font-size: 13px; color: var(--text-2); }
-.look-what .why { color: var(--signature); }
+/* What is said of a change: whom it reaches, its tests and its history. */
 .look-reach { color: var(--muted); }
 .look-reach code { color: var(--text-2); }
 .look-history { color: var(--signature); }
 .look-history.calm { color: var(--muted); }
-.look-history .tag, .look-history-note .tag { margin: 0 6px 0 0; }
-.look-empty { padding: 2px 0; }
+.look-history .tag { margin: 0 6px 0 0; }
 /* A path out of the process: where it goes, whether the change makes it,
    the calls that lead there and where the call leaving the code is. */
 .look-cap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--muted); }
@@ -75,17 +55,10 @@ code, .code { font-family: 'JetBrains Mono', monospace; font-size: 12px; overflo
 .look-cap .tag { margin-left: 0; }
 .tag.new { border-color: var(--deleted); color: var(--deleted); }
 .look-cap .cap-path code { color: var(--text-2); }
-/* The changes reaching outside through the same call, under it. */
-.look-group .look-head .cap-path { font-size: 13px; color: var(--muted); }
-.look-group .look-head .cap-path code { color: var(--text); }
-.look-members { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
-.look-member { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); }
-/* The lines an item changes that are to be read first: a number and a mark
-   beside each, under the lines enclosing the hunk. */
-.ld { display: flex; flex-direction: column; gap: 6px; margin-top: 5px; min-width: 0; }
+/* The lines a change edits: a number and a mark beside each, under the lines enclosing the hunk. */
 .ld-hunk { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); overflow: hidden; }
 .ld-within { padding: 3px 10px; border-bottom: 1px solid var(--line); background: var(--raised); color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ld-lines { overflow-x: auto; padding: 3px 0; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.55; }
+.ld-lines { overflow-x: auto; font-variant-ligatures: none; padding: 3px 0; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.55; }
 .ld-line { display: grid; grid-template-columns: 44px 16px max-content; width: max-content; min-width: 100%; color: var(--text-2); }
 .ld-n { padding-right: 8px; color: var(--muted); text-align: right; user-select: none; }
 .ld-op { color: var(--muted); user-select: none; }
@@ -96,17 +69,12 @@ code, .code { font-family: 'JetBrains Mono', monospace; font-size: 12px; overflo
 .ld-line.del .ld-op { color: var(--deleted); }
 .ld-line.moved { color: var(--moved); }
 .ld-line.moved .ld-op { color: var(--moved); }
-.ld-more { align-self: flex-start; border: 0; background: none; padding: 2px 0; color: var(--accent); font-size: 12px; cursor: pointer; }
-.ld-more:hover { text-decoration: underline; }
-.look-note { padding: 7px 0; border-top: 1px solid var(--line); }
-.look-note:first-child { border-top: 0; padding-top: 2px; }
-.look-note code { font-size: 12px; }
 .look-error { color: var(--signature); }
 .look-tracing { display: flex; align-items: center; gap: 8px; }
 .spin { width: 11px; height: 11px; border: 2px solid var(--line-strong); border-top-color: var(--deleted); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
-.look-more .more { padding-left: 104px; }
+
 
 .panel.files { padding: 12px 18px; }
 .panel.files > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; }
@@ -378,7 +346,6 @@ button.bt-chip:hover, button.bt-chip:focus-visible { background: var(--accent-bg
 .verdict.v-extracted { color: var(--moved); }
 .verdict.v-reshaped { color: var(--body); }
 .verdict.v-unchanged, .verdict.v-new { color: var(--muted); }
-.look-verdict { margin: 1px 0 2px; }
 .paths { display: flex; flex-direction: column; gap: 6px; }
 .flow { display: flex; flex-direction: column; gap: 1px; padding: 6px 10px 6px 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; overflow-x: auto; }
 /* Code as written: no ligature turns != into ≠. */
@@ -407,12 +374,8 @@ button.bt-chip:hover, button.bt-chip:focus-visible { background: var(--accent-bg
 
 @media (max-width: 700px) {
   .review { padding: 16px; }
-  .look-item { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .look-kind { justify-self: start; }
-  .look-more .more { padding-left: 8px; }
   .field { min-width: 0; flex: 1 1 100%; }
   .into { display: none; }
-  .summary .headline { font-size: 24px; }
 }
 
 /* The seams of the types the change touches. */
@@ -487,3 +450,82 @@ button.bt-chip:hover, button.bt-chip:focus-visible { background: var(--accent-bg
 .st-disagrees .mark-st { color: var(--signature); }
 .st-note .mark-st { color: var(--muted); }
 .patterns strong, .start { color: var(--text); }
+
+/* The checklist: the codebase in layers on the left with what the change
+   touches on it, and the part being checked on the right. */
+.ck { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px 36px; align-items: start; }
+.ck.done { grid-template-columns: minmax(0, 1fr); }
+.ck-left { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; display: grid; gap: 14px; padding: 12px 3px; }
+.ck h1 { font: 500 32px/1.12 'Newsreader', Georgia, serif; text-wrap: balance; }
+.ck-key { margin: 0; font-size: 13px; color: var(--muted); }
+.ck-link { border: 0; background: none; padding: 0; min-height: 28px; color: var(--accent); font-size: 13px; text-align: left; cursor: pointer; }
+.ck-link:hover { text-decoration: underline; }
+.ck-link.in { min-height: 0; font-size: inherit; }
+.ck-map { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ck-layer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ck-layer.files { margin-top: 8px; }
+.ck-pkg { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: none; color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 12px; text-align: left; overflow-wrap: anywhere; }
+.ck-pkg.off { border-color: transparent; padding: 4px 6px; }
+button.ck-pkg { border-color: var(--muted); background: var(--bg); color: var(--text); cursor: pointer; }
+button.ck-pkg:hover { border-color: var(--text); }
+.ck-no { flex: none; display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin: 0 7px 0 -3px; padding: 0 4px; border-radius: 9px; background: var(--line-strong); color: var(--text); font: 600 11px/1 'IBM Plex Sans', sans-serif; }
+button.ck-pkg.ok { border-color: var(--line-strong); }
+.ck-pkg.ok .ck-no { background: var(--added); color: var(--bg); }
+.ck-pkg.raised .ck-no { background: var(--accent); color: var(--bg); }
+button.ck-pkg.cur { border-color: var(--text); box-shadow: 0 0 0 2px var(--text); background: var(--raised); }
+
+.ck-panel { display: grid; gap: 12px; min-width: 0; padding: 20px 22px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); scroll-margin-top: 8px; }
+.ck-panel > * { min-width: 0; }
+.ck-panel p { margin: 0; }
+.ck-panel h2 { margin: 0; font: 500 27px/1.15 'Newsreader', Georgia, serif; overflow-wrap: anywhere; outline: none; }
+.ck-panel h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.ck-lead { font-size: 15px; color: var(--text-2); }
+.ck-ok { color: var(--added); }
+.ck-list { margin: 0; padding: 0; list-style: none; }
+.ck-item { display: grid; gap: 6px; padding: 14px 0; border-top: 1px solid var(--line); justify-items: start; }
+.ck-item > * { max-width: 100%; min-width: 0; }
+.ck-item > .ck-head, .ck-item > .ck-code { width: 100%; }
+.ck-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; }
+.ck-head code { font-size: 14px; }
+.ck-head textarea { grid-column: 1 / -1; width: 100%; padding: 9px 11px; border: 1px solid var(--accent); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 16px; resize: vertical; }
+.ck .btn { cursor: pointer; }
+.ck .btn:hover { border-color: var(--muted); }
+.ck .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.ck .btn.go { border-color: var(--accent); background: var(--accent); color: var(--bg); font-weight: 600; white-space: normal; text-align: left; }
+.ck-facts { font-size: 13px; color: var(--muted); }
+.ck-facts .why { color: var(--signature); }
+.ck-doc { font-size: 14px; line-height: 1.5; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.ck-acts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ck-code { display: grid; gap: 6px; }
+.ck-code > * { min-width: 0; }
+.ck-more { display: grid; gap: 6px; justify-items: start; padding-top: 12px; border-top: 1px solid var(--line); }
+.ck-more > .ck-list { width: 100%; }
+.ck-row { display: grid; gap: 6px; padding: 4px 0; border-top: 1px solid var(--line); }
+.ck-row > * { min-width: 0; }
+.ck-row > button { display: grid; gap: 1px; width: 100%; min-height: 40px; padding: 5px 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.ck-row > button code { font-size: 13px; }
+.ck-row > button:hover code { color: var(--accent); }
+.ck-row > button span { font-size: 13px; color: var(--muted); }
+.ck-row > button .bad { color: var(--signature); }
+.ck-foot { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 0 -22px -20px; padding: 12px 22px; border-top: 1px solid var(--line-strong); border-radius: 0 0 12px 12px; background: var(--surface); }
+.ck-ledger li { position: relative; display: grid; gap: 2px; padding: 10px 0 10px 24px; border-top: 1px solid var(--line); }
+.ck-ledger li::before { content: ''; position: absolute; left: 2px; top: 16px; width: 7px; height: 7px; border: 2px dashed var(--renamed); border-radius: 50%; }
+.ck-ledger li.ok::before { width: 10px; height: 10px; border: 0; background: var(--added); }
+.ck-ledger span { font-size: 14px; color: var(--text-2); }
+.ck-questions li { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid var(--line); }
+.ck-questions span { color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+
+.deep > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 12px 0; border-top: 1px solid var(--line-strong); cursor: pointer; list-style: none; }
+.deep > summary::-webkit-details-marker { display: none; }
+.deep > summary::before { content: '▸'; width: 10px; color: var(--muted); }
+.deep[open] > summary::before { content: '▾'; }
+
+@media (max-width: 860px) {
+  .ck { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .ck-left { position: static; max-height: none; padding: 0 2px; }
+  .ck h1 { font-size: 27px; }
+  .ck .btn, button.ck-pkg, .ck-link:not(.in), .ck-row > button { min-height: 44px; }
+  .ck-panel { padding: 16px; }
+  .ck-foot { margin: 0 -16px -16px; padding: 10px 16px; }
+  .ck-foot .btn { flex: 1; justify-content: center; }
+}

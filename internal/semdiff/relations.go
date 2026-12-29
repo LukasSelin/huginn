@@ -500,6 +500,16 @@ func TreeBefore(tree []*ast.File, files []FileDiff) []*ast.File {
 	return out
 }
 
+// InScope returns the function reporting whether a slash-separated
+// repository path is in scope, as Input.Scope limits a report: every path
+// is when scope is empty.
+func InScope(scope []string) func(string) bool {
+	if in := newScope(scope); in != nil {
+		return in
+	}
+	return func(string) bool { return true }
+}
+
 // newScope returns the function reporting whether a slash-separated
 // repository path is in one of the directories or files in scope, or nil
 // when scope is empty or names the root, so that everything is in it.
