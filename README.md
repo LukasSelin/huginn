@@ -770,8 +770,9 @@ symbols lead to their changes. Under each item are the lines to read
 first, with a button for the others it changes. With capslock on `PATH` when `huginn serve`
 starts (and without `-caps=false`), the page shows the review at once and
 then traces what reaches outside the process, adding those paths to the
-top of *Look here first* when capslock is done, without moving the item
-being read; what it traced is kept, so
+top of *Look here first* when capslock is done. What the list already
+showed stays, the items and their lines, and the one being read does not
+move, so the page may then show more than 120 lines; what it traced is kept, so
 a merge base many reviews share is traced once. Each function on the
 list says what the tests say of it (see
 [What the tests say](#what-the-tests-say)), and a review asked for once

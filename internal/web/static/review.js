@@ -28,6 +28,7 @@ const state = {
   part: null,        // drawing functions, the index of the part open, if any
   fn: null,          // and the change index of the function of it open, if any
   wholeDiffs: new Set(), // the changes in "Look here first" shown with all their lines, by index
+  kept: new Set(),   // the changes listed there before the trace came, by index
 };
 
 const LIST_ROWS = 40;
@@ -109,7 +110,7 @@ async function run() {
     if (!r.ok) throw new Error((await r.text()).trim() || `${r.status}`);
     const rv = await r.json();
     if (ctrl !== state.ctrl) return;
-    Object.assign(state, { rv, focus: null, showAll: new Set(), tracing: rv.traceable && !rv.traced, traceError: '', part: null, fn: null, wholeDiffs: new Set() });
+    Object.assign(state, { rv, focus: null, showAll: new Set(), tracing: rv.traceable && !rv.traced, traceError: '', part: null, fn: null, wholeDiffs: new Set(), kept: new Set() });
     loading.hidden = true;
     $('out').hidden = false;
     render();
@@ -125,7 +126,8 @@ async function run() {
 
 // traceOutside asks for the review q again, traced with capslock, and puts
 // what reaches outside the process into "Look here first" and the order of
-// the changes, leaving the rest of the page as the reader left it.
+// the changes, leaving the rest of the page as the reader left it, and what
+// the list already showed on show.
 async function traceOutside(q, ctrl) {
   const traced = new URLSearchParams(q);
   traced.set('caps', '1');
@@ -136,6 +138,7 @@ async function traceOutside(q, ctrl) {
     if (ctrl !== state.ctrl) return;
     const cur = state.rv;
     if (rv.headHash === cur.headHash && rv.mergeBase === cur.mergeBase) {
+      keepShown(cur, rv);
       Object.assign(cur, { focus: rv.focus, reading: rv.reading, traced: rv.traced, warnings: rv.warnings });
     }
   } catch (e) {
@@ -148,6 +151,29 @@ async function traceOutside(q, ctrl) {
     look();
     changes();
   });
+}
+
+// keepShown keeps in rv, the review traced, what the page shows of it
+// untraced, was: the items listed, and the lines of each to read first. The
+// trace shares the lines out again over a longer list, which would take
+// away the code being read.
+function keepShown(was, rv) {
+  state.kept = new Set([...$('look').querySelectorAll('[data-change]')].map((el) => Number(el.dataset.change)));
+  const had = new Map((was.focus || []).filter((f) => f.diff).map((f) => [f.change, f.diff.hunks]));
+  const counted = new Set();
+  for (const f of rv.focus || []) {
+    const before = f.diff && had.get(f.change);
+    if (!before) continue;
+    let more = 0;
+    f.diff.hunks.forEach((x, i) => {
+      if (x.first || !before[i]?.first) return;
+      x.first = true;
+      more += x.lines.filter((l) => l.op === '+' || l.op === '-').length;
+    });
+    f.diff.shown += more;
+    if (!counted.has(f.change)) rv.reading.shown += more;
+    counted.add(f.change);
+  }
 }
 
 // keepPlace redraws with draw and scrolls so that the item of "Look here
@@ -237,8 +263,8 @@ const LOOK_KIND = {
 // most first, the imports it starts and the warnings about the types it
 // touches. The code reaching outside that leaves the changed code by
 // the same call is listed under it. Past the first few, the edits and the
-// code reaching outside fold away. Above them it says whether capslock is
-// still tracing and what the history says of the review as a whole (see
+// code reaching outside fold away, but for those already on show when the
+// trace came. Above them it says whether capslock is still tracing and what the history says of the review as a whole (see
 // review.Review.HistoryNote), and below them what capslock found when it
 // found nothing, or how to have it.
 function look() {
@@ -260,9 +286,9 @@ function look() {
     if (kind in shown && !all) {
       const n = Math.min(run.length, Math.max(0, LOOK_EDITS - shown[kind]));
       shown[kind] += n;
-      hidden[kind] += run.length - n;
-      if (!n) continue;
-      fit = run.slice(0, n);
+      fit = run.filter((f, i) => i < n || state.kept.has(f.change));
+      hidden[kind] += run.length - fit.length;
+      if (!fit.length) continue;
     }
     items.push(run.length > 1 ? lookGroup(fit, run) : lookItem(fit[0]));
   }
