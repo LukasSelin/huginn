@@ -108,13 +108,17 @@ func printBranchPair(w *printer, p branches.Pair) {
 		if !r.Breaking {
 			note = " (behavior only)"
 		}
-		w.printf("  %s %s %s, which %s starts to use%s\n", r.Changer, r.Change, r.Name, r.User, note)
+		start, in := "use", "in "
+		if r.Implements {
+			start, in = "implement", "by "
+		}
+		w.printf("  %s %s %s, which %s starts to %s%s\n", r.Changer, r.Change, r.Name, r.User, start, note)
 		for _, u := range r.Uses {
 			approx := ""
 			if u.Approximate {
 				approx = "  (approx.)"
 			}
-			w.printf("      in %s  %s:%d%s\n", u.Name, u.Path, u.Line, approx)
+			w.printf("      %s%s  %s:%d%s\n", in, u.Name, u.Path, u.Line, approx)
 		}
 	}
 }

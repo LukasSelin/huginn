@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"huginn/internal/ast"
 	"huginn/internal/git"
@@ -106,7 +107,8 @@ type Edit struct {
 }
 
 // Break is a symbol, or a field of a struct type, that one branch changes
-// and the other starts to refer to.
+// and the other starts to refer to, or an interface that it starts to
+// implement.
 type Break struct {
 	Changer, User string // branches
 
@@ -116,6 +118,10 @@ type Break struct {
 	// Breaking reports that code written against the old symbol may not
 	// build any more; otherwise the symbol only does something else.
 	Breaking bool
+
+	// Implements reports that Uses are types that implement the interface
+	// as it was before the change, and may not any more.
+	Implements bool
 
 	Uses []Use
 }
@@ -317,6 +323,12 @@ func breaks(changer, user *side) []Break {
 			add(Break{Name: qualified(c.Old), Change: verb, Breaking: breaking},
 				symbolUses(user.now, c), symbolUses(user.was, c))
 		}
+		if verb := methodEffect(c.Members); verb != "" && c.New != nil {
+			if uses := user.implements(c); len(uses) > 0 {
+				out = append(out, Break{Changer: changer.Name, User: user.Name, Name: qualified(c.Old),
+					Change: verb, Breaking: true, Implements: true, Uses: uses})
+			}
+		}
 		for _, m := range c.Members {
 			if verb := fieldEffect(m); verb != "" {
 				add(Break{Name: qualified(c.Old) + "." + m.Old.Name, Change: verb, Breaking: true},
@@ -357,6 +369,36 @@ func isStruct(s *ast.Symbol) bool {
 	return slices.ContainsFunc(s.Members, func(m ast.Member) bool {
 		return m.Kind == ast.MemberField || m.Kind == ast.MemberEmbedded
 	})
+}
+
+// methodEffect says what the member changes of an interface ask of the types
+// implementing it, or nothing when they ask no more than before.
+func methodEffect(ms []ast.MemberChange) string {
+	var added []string
+	other := false
+	for _, m := range ms {
+		if m.New == nil {
+			continue // a method no longer needed breaks no implementer
+		}
+		switch m.New.Kind {
+		case ast.MemberMethod:
+			if m.Flags.Has(ast.MemberAdded) {
+				added = append(added, m.New.Name)
+			} else {
+				other = true
+			}
+		case ast.MemberInterface:
+			other = true
+		case ast.MemberField, ast.MemberEmbedded, ast.MemberTerm:
+		}
+	}
+	switch {
+	case other:
+		return "changes the methods of"
+	case len(added) > 0:
+		return "adds " + strings.Join(added, ", ") + " to"
+	}
+	return ""
 }
 
 // fieldEffect says what a member change does to code using the member, if

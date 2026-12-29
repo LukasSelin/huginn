@@ -165,6 +165,48 @@ func TestBreaksOutsideBodies(t *testing.T) {
 	}
 }
 
+func TestImplementers(t *testing.T) {
+	const (
+		iface  = "package store\n\ntype Sink interface {\n\tPut(k string) error\n\tLen() int\n}\n"
+		disk   = "package disk\n\nimport \"example.com/m/store\"\n\ntype Disk struct{}\n\nfunc (d *Disk) Put(k string) error { return nil }\n"
+		length = "\nfunc (d *Disk) Len() int { return 0 }\n"
+		flush  = "\nfunc (d *Disk) Flush() error { return nil }\n"
+		file   = "disk/disk.go"
+	)
+	adds := "a b: risk a adds Flush to store.Sink breaking=true used by disk.Disk approx=true"
+	add := edit(t, iface, "Len() int\n", "Len() int\n\tFlush() error\n")
+	for _, tt := range []struct {
+		name  string
+		base  string // disk.go on master
+		iface string // sink.go on branch a
+		path  string // the file branch b writes
+		src   string
+		want  string
+	}{
+		{"new type", "", add, file, disk + length, adds},
+		{"completed by a method", disk, add, "disk/len.go", "package disk\n" + length, adds},
+		{"changed method", "", edit(t, iface, "k string", "k int"), file, disk + length,
+			"a b: risk a changes the methods of store.Sink breaking=true used by disk.Disk approx=true"},
+		{"removed method", "", edit(t, iface, "\tLen() int\n", ""), file, disk + length, "a b: independent"},
+		{"has the new method", "", add, file, disk + length + flush, "a b: independent"},
+		{"implements only a part", "", add, file, disk, "a b: independent"},
+		{"implemented before", disk + length, add, "disk/more.go", "package disk\n\nfunc More() {}\n", "a b: independent"},
+		{"renamed", disk + length, add, file, strings.ReplaceAll(disk+length, "Disk", "Drive"), "a b: independent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRepo(t)
+			files := map[string]string{"store/sink.go": iface}
+			if tt.base != "" {
+				files[file] = tt.base
+			}
+			r.Commit("sink", files)
+			branch(r, "a", "master", map[string]string{"store/sink.go": tt.iface})
+			branch(r, "b", "master", map[string]string{tt.path: tt.src})
+			check(t, compare(t, r, Options{}), tt.want)
+		})
+	}
+}
+
 // A signature that named the type before the branch is no new reference.
 func TestSignatureAlreadyReferred(t *testing.T) {
 	src := apiSrc + "\nfunc Use(c store.Config) int { return 1 }\n"

@@ -108,6 +108,26 @@ func (s *side) started(now, was []semdiff.Use) []Use {
 	return out
 }
 
+// implements returns the types that implement the interface c changes, as
+// it was before, only since the branch.
+func (s *side) implements(c *change) []Use {
+	did := map[symbolID]bool{}
+	for _, t := range s.was.Implementers(c.Old, c.New, c.oldPkg) {
+		did[symbolID{t.Package, t.Type.Key}] = true
+	}
+	var out []Use
+	for _, t := range s.now.Implementers(c.Old, c.New, c.oldPkg) {
+		was := symbolID{t.Package, t.Type.Key}
+		if ch := s.byID[was]; ch != nil && ch.Old != nil {
+			was = symbolID{ch.oldPkg, ch.Old.Key} // the type may be renamed
+		}
+		if !did[was] {
+			out = append(out, Use{Name: qualified(t.Type), Path: t.Type.Path, Line: t.Type.StartLine, Approximate: true})
+		}
+	}
+	return out
+}
+
 // loader reads what branches change against one base.
 type loader struct {
 	repo        *git.Repo
@@ -262,8 +282,9 @@ func (ld *loader) landed(c *change) bool {
 
 // index indexes the references made in files, one side of a branch's
 // changes, instead of in others, the other side. Of the base's other files
-// it needs only those in the same directories: they declare the methods
-// that calls on a receiver resolve to.
+// it needs only those in the directories of either side: they declare the
+// methods that calls on a receiver resolve to, and types that the branch
+// may add methods to.
 func (ld *loader) index(files, others []*ast.File) *semdiff.Index {
 	replaced, seen := map[string]bool{}, map[string]bool{}
 	for _, fs := range [][]*ast.File{files, others} {
@@ -272,8 +293,8 @@ func (ld *loader) index(files, others []*ast.File) *semdiff.Index {
 		}
 	}
 	tree := append([]*ast.File(nil), files...)
-	for _, f := range files {
-		dir := path.Dir(f.Path)
+	for _, p := range slices.Sorted(maps.Keys(replaced)) {
+		dir := path.Dir(p)
 		if seen[dir] {
 			continue
 		}

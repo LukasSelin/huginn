@@ -275,7 +275,8 @@ still not build, when one changes what the other has just started to use.
   signature of a symbol, or removes, renames or retypes a struct field, that
   the other starts to refer to, in a function body, a signature, a type
   definition or a variable's initializer. An edited body or definition counts too,
-  marked *behavior only*. References from before the branch are no risk:
+  marked *behavior only*. So does adding a method to an interface, or
+  changing one, that a type in the other branch starts to implement. References from before the branch are no risk:
   whoever changed the symbol could see them.
 - **stacked**: one branch contains the other.
 - **independent**: no interaction found. It is not proof: branches can still
@@ -1109,10 +1110,12 @@ size of the files they touched.
   counts as one commit, diffed against its first parent, so the changes of a
   merged branch are attributed to the merge commit, its author and its date.
   Commits on the merged branch do not appear in a symbol's timeline.
-- **`branches` misses new implementations.** A type that one branch makes
-  implement an interface is not noticed when another branch adds a method to
-  that interface. A squash-merged branch still counts for the symbols the
-  base has changed again since.
+- **`branches` finds implementations by name.** A type implements an
+  interface when it declares its methods itself and its package is, or
+  imports, the interface's. One that never imports it, or that gets methods
+  from an embedded field, is missed; one that only happens to have the same
+  methods is reported. A squash-merged branch still counts for the symbols
+  the base has changed again since.
 - **Affinity is syntactic too.** Writes are seen in assignments, `++`,
   `&x.f`, sends, `delete`, `clear` and `close`, and through methods only
   for atomic, `sync.Map`, `bytes.Buffer` and `strings.Builder` fields;
