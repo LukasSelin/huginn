@@ -40,6 +40,7 @@ huginn semdiff [-C dir] [-include-generated] [-callers n] rev
 huginn review [-C dir] [-base rev] [-head rev] [-format text|markdown|json] [-callers n] [-caps=false] [-history] [folder ...]
 huginn silos [-C dir] [-branch rev] [-no-cache] [-n count] [-leaves name,...]
 huginn affinity [-C dir] [-branch rev] [-tests] [-no-cache] [-months n] [-hub share] [-min-co n] [-n count] [-json] [type]
+huginn branches [-C dir] [-base rev] [-n count] [branch ...]
 ```
 
 `-C` points at the repository (default: the current directory), `-branch`
@@ -259,6 +260,45 @@ Suggested order
   2. Extract B (report): repo, reports and build with buildReport, commit, story and historyKey
      owns its writes · 5 edits in 4 commits · changes together 16% · its client uses only it · named report · 3 crossings
 …
+```
+
+### `huginn branches`
+
+Compares the unmerged branches, local and remote-tracking, two by two, to
+find those that get in each other's way before they are merged. Git only
+sees edits to the same lines. Two branches can merge without a conflict and
+still not build, when one changes what the other has just started to use.
+
+- **conflict**: both change the same symbol, and not to the same thing, or
+  both add one of the same name.
+- **risk**: one deletes, renames, moves to another package or changes the
+  signature of a symbol, or removes, renames or retypes a struct field, that
+  the other starts to refer to, in a function body, a signature, a type
+  definition or a variable's initializer. An edited body or definition counts too,
+  marked *behavior only*. So does adding a method to an interface, or
+  changing one, that a type in the other branch starts to implement. References from before the branch are no risk:
+  whoever changed the symbol could see them.
+- **stacked**: one branch contains the other.
+- **independent**: no interaction found. It is not proof: branches can still
+  meet in shared data, in behavior or in files that are not Go.
+
+Each branch counts with what it changed since its merge base with `-base`
+(default: the remote's default branch), or since two branches parted when
+they share unmerged commits. Changes the base already has are left out, so
+that a squash-merged branch nobody deleted does not conflict with
+everything. Name branches to see only their pairs; `-n` limits how many
+branches are compared, those committed to last first (30; 0 for all). Test
+code counts, since a test that stops building fails too; generated files do
+not.
+
+```
+$ huginn branches
+2 branches compared, to be merged into origin/master
+1 pair: 0 conflict · 1 risk · 0 stacked · 0 independent
+
+[risk] count-pairs ↔ min-share
+  min-share changes the signature of cochange.Count, which count-pairs starts to use
+      in health.pairs  internal/health/pairs.go:5
 ```
 
 ### `huginn semdiff`
@@ -990,11 +1030,18 @@ git log / cat-file ──► internal/git ──► internal/ast ──► inter
   internal/ast, clustered into blocks; its methods' co-changes from the
   lineage; and its callers, from semdiff's index over the live tree (with
   method values, `Index.ValueUses`).
+- **internal/branches** compares the unmerged branches two by two: each
+  one's changes since its merge base, matched by symbol, and what each
+  starts to refer to, from semdiff's index over the packages it touches.
+  Symbols only carry the references of function bodies; those in signatures,
+  type definitions and initializers it reads with `ast.OutsideBodies`, so
+  the index cache and the other reports' caller counts are unaffected.
 
 The packages are stacked in layers, and depguard rules in `.golangci.yml`
 keep them that way: foundation (`ast`, `git`, `modpath`), history
 (`lineage`, `knowledge`, `codemap`), analyses (`journey`, `health`, `cohesion`,
-`semdiff`), reports (`story`, `silos`, `review`), then `web` and `cmd/huginn`. A
+`semdiff`), reports (`story`, `silos`, `review`, `affinity`,
+`branches`), then `web` and `cmd/huginn`. A
 package may import the layers below its own; analyses don't import each
 other, and neither do reports. Only test files may import
 `internal/gittest`. CI runs `golangci-lint run`, which fails on an import
@@ -1063,6 +1110,12 @@ size of the files they touched.
   counts as one commit, diffed against its first parent, so the changes of a
   merged branch are attributed to the merge commit, its author and its date.
   Commits on the merged branch do not appear in a symbol's timeline.
+- **`branches` finds implementations by name.** A type implements an
+  interface when it declares its methods itself and its package is, or
+  imports, the interface's. One that never imports it, or that gets methods
+  from an embedded field, is missed; one that only happens to have the same
+  methods is reported. A squash-merged branch still counts for the symbols
+  the base has changed again since.
 - **Affinity is syntactic too.** Writes are seen in assignments, `++`,
   `&x.f`, sends, `delete`, `clear` and `close`, and through methods only
   for atomic, `sync.Map`, `bytes.Buffer` and `strings.Builder` fields;

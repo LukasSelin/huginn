@@ -39,6 +39,43 @@ func unqualified(key string) string { return qualifier.ReplaceAllString(key, "")
 // The methods of interfaces embedded in old are ignored; an interface
 // without methods of its own has no implementers listed.
 func (idx *index) implementers(old, cur *ast.Symbol, pkg string) []Caller {
+	var out []Caller
+	for _, ts := range idx.implementerSites(old, cur, pkg) {
+		out = append(out, Caller{
+			Package:     ts.pkg,
+			Name:        qualified(ts.sym),
+			Path:        ts.file.Path,
+			Line:        ts.sym.StartLine,
+			Approximate: true,
+			Test:        strings.HasSuffix(ts.file.Path, "_test.go"),
+			Outside:     idx.isOutside(ts.file.Path),
+		})
+	}
+	sortCallers(out)
+	return out
+}
+
+// Implementer is a type that declares the methods of an interface.
+type Implementer struct {
+	Type    *ast.Symbol // as it appears in the indexed tree
+	Package string      // import path
+}
+
+// Implementers returns the types that implement the interface old, declared
+// in package pkg, and that its change to cur can break. The search is
+// approximate, as a Report's is: types are only found in pkg and where it
+// is imported, and by the methods they declare themselves.
+func (x *Index) Implementers(old, cur *ast.Symbol, pkg string) []Implementer {
+	var out []Implementer
+	for _, ts := range x.idx.implementerSites(old, cur, pkg) {
+		out = append(out, Implementer{Type: ts.sym, Package: ts.pkg})
+	}
+	return out
+}
+
+// implementerSites returns the declarations of the types implementers lists,
+// in the order of the tree.
+func (idx *index) implementerSites(old, cur *ast.Symbol, pkg string) []typeSite {
 	want := ifaceMethods(old)
 	if len(want) == 0 {
 		return nil
@@ -54,7 +91,7 @@ func (idx *index) implementers(old, cur *ast.Symbol, pkg string) []Caller {
 	}
 
 	importable := strings.TrimSuffix(pkg, "_test")
-	var out []Caller
+	var out []typeSite
 	for _, ts := range idx.types {
 		if ts.pkg == pkg && ts.sym.Name == old.Name {
 			continue
@@ -67,17 +104,8 @@ func (idx *index) implementers(old, cur *ast.Symbol, pkg string) []Caller {
 		if !have.covers(want) || len(added) > 0 && have.covers(added) {
 			continue
 		}
-		out = append(out, Caller{
-			Package:     ts.pkg,
-			Name:        qualified(ts.sym),
-			Path:        ts.file.Path,
-			Line:        ts.sym.StartLine,
-			Approximate: true,
-			Test:        strings.HasSuffix(ts.file.Path, "_test.go"),
-			Outside:     idx.isOutside(ts.file.Path),
-		})
+		out = append(out, ts)
 	}
-	sortCallers(out)
 	return out
 }
 

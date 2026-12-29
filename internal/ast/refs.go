@@ -173,17 +173,7 @@ func funcRefs(fset *token.FileSet, imports map[string]string, d *goast.FuncDecl)
 	if d.Body == nil {
 		return nil, nil
 	}
-	r := refCollector{
-		fset:     fset,
-		imports:  imports,
-		declared: map[string]bool{},
-		skip:     map[*goast.Ident]bool{},
-		called:   map[goast.Expr]bool{},
-		refs:     map[refKey]*Ref{},
-		fields:   map[refKey]*FieldRef{},
-		written:  map[*goast.SelectorExpr]bool{},
-		methods:  map[*goast.SelectorExpr][]string{},
-	}
+	r := newRefCollector(fset, imports)
 	if d.Recv != nil && len(d.Recv.List) > 0 {
 		r.recvType, _ = recvBase(d.Recv.List[0].Type)
 		if names := d.Recv.List[0].Names; len(names) > 0 {
@@ -194,7 +184,12 @@ func funcRefs(fset *token.FileSet, imports map[string]string, d *goast.FuncDecl)
 	goast.Inspect(d.Type, r.declare)
 	goast.Inspect(d.Body, r.declare)
 	goast.Inspect(d.Body, r.visit)
+	return r.sorted()
+}
 
+// sorted returns the references recorded, in the order of Symbol.Refs and
+// Symbol.FieldRefs.
+func (r *refCollector) sorted() ([]Ref, []FieldRef) {
 	out := make([]Ref, 0, len(r.refs))
 	for _, ref := range r.refs {
 		out = append(out, *ref)
@@ -233,6 +228,20 @@ type refCollector struct {
 	fields   map[refKey]*FieldRef             // kind is unused; recv holds the struct type
 	written  map[*goast.SelectorExpr]bool     // fields written, see write
 	methods  map[*goast.SelectorExpr][]string // fields with methods called on them, x.f.M()
+}
+
+func newRefCollector(fset *token.FileSet, imports map[string]string) *refCollector {
+	return &refCollector{
+		fset:     fset,
+		imports:  imports,
+		declared: map[string]bool{},
+		skip:     map[*goast.Ident]bool{},
+		called:   map[goast.Expr]bool{},
+		refs:     map[refKey]*Ref{},
+		fields:   map[refKey]*FieldRef{},
+		written:  map[*goast.SelectorExpr]bool{},
+		methods:  map[*goast.SelectorExpr][]string{},
+	}
 }
 
 // write records that e is written, which writes the field selected at its

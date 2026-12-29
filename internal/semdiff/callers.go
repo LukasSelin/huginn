@@ -251,6 +251,13 @@ func (x *Index) ValueUses(s *ast.Symbol, pkg string) []Use {
 	}))
 }
 
+// FieldUses returns the declarations using field name of struct type typ,
+// declared in package pkg, each once. Where the struct's type is not known,
+// the field is matched by name in pkg and in the files that import it.
+func (x *Index) FieldUses(typ, name, pkg string) []Use {
+	return uses(x.idx.fieldSites(typ, name, pkg))
+}
+
 // uses folds sites into one Use per caller, in order of first appearance.
 func uses(sites []site) []Use {
 	at := map[*ast.Symbol]int{}
@@ -283,15 +290,21 @@ func (idx *index) unkeyedLiterals(typ, pkg string) (n int) {
 // Like method calls, such uses are only searched in pkg itself and in the
 // files that import it.
 func (idx *index) fieldUses(typ, name, pkg string) (uses int, approx bool) {
-	for _, st := range idx.fields[symID(pkg, typ+"."+name)] {
+	for _, st := range idx.fieldSites(typ, name, pkg) {
 		uses += st.uses
+		approx = approx || st.approx
 	}
+	return uses, approx
+}
+
+// fieldSites returns the uses fieldUses counts.
+func (idx *index) fieldSites(typ, name, pkg string) []site {
+	sites := slices.Clone(idx.fields[symID(pkg, typ+"."+name)])
 	importable := strings.TrimSuffix(pkg, "_test")
 	for _, st := range idx.fieldByName[name] {
 		if st.pkg == pkg || idx.imports[st.file][importable] {
-			uses += st.uses
-			approx = true
+			sites = append(sites, st)
 		}
 	}
-	return uses, approx
+	return sites
 }

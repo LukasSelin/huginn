@@ -40,11 +40,7 @@ func ParseSource(path string, src []byte) (*File, error) {
 		if s.Recv != "" {
 			key = s.Recv + "." + s.Name
 		}
-		seen[key]++
-		if n := seen[key]; n > 1 {
-			key = fmt.Sprintf("%s#%d", key, n)
-		}
-		s.Key = key
+		s.Key = uniqueKey(seen, key)
 		out.Symbols = append(out.Symbols, s)
 	}
 
@@ -59,6 +55,16 @@ func ParseSource(path string, src []byte) (*File, error) {
 		}
 	}
 	return out, err
+}
+
+// uniqueKey returns key for the first declaration of that name in a file and
+// adds a "#n" suffix for the ones after it, counting them in seen.
+func uniqueKey(seen map[string]int, key string) string {
+	seen[key]++
+	if n := seen[key]; n > 1 {
+		return fmt.Sprintf("%s#%d", key, n)
+	}
+	return key
 }
 
 // genDeclSymbols passes the symbols of a type, var or const declaration to
