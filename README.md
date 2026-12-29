@@ -273,7 +273,8 @@ still not build, when one changes what the other has just started to use.
   both add one of the same name.
 - **risk**: one deletes, renames, moves to another package or changes the
   signature of a symbol, or removes, renames or retypes a struct field, that
-  the other starts to refer to. An edited body or definition counts too,
+  the other starts to refer to, in a function body, a signature, a type
+  definition or a variable's initializer. An edited body or definition counts too,
   marked *behavior only*. References from before the branch are no risk:
   whoever changed the symbol could see them.
 - **stacked**: one branch contains the other.
@@ -1031,6 +1032,9 @@ git log / cat-file ──► internal/git ──► internal/ast ──► inter
 - **internal/branches** compares the unmerged branches two by two: each
   one's changes since its merge base, matched by symbol, and what each
   starts to refer to, from semdiff's index over the packages it touches.
+  Symbols only carry the references of function bodies; those in signatures,
+  type definitions and initializers it reads with `ast.OutsideBodies`, so
+  the index cache and the other reports' caller counts are unaffected.
 
 The packages are stacked in layers, and depguard rules in `.golangci.yml`
 keep them that way: foundation (`ast`, `git`, `modpath`), history
@@ -1105,11 +1109,10 @@ size of the files they touched.
   counts as one commit, diffed against its first parent, so the changes of a
   merged branch are attributed to the merge commit, its author and its date.
   Commits on the merged branch do not appear in a symbol's timeline.
-- **`branches` sees references in function bodies only.** A type named only
-  in a signature, a type definition or a variable's initializer is not
-  noticed when another branch changes it, nor is a new implementation of an
-  interface that another branch adds a method to. A squash-merged branch
-  still counts for the symbols the base has changed again since.
+- **`branches` misses new implementations.** A type that one branch makes
+  implement an interface is not noticed when another branch adds a method to
+  that interface. A squash-merged branch still counts for the symbols the
+  base has changed again since.
 - **Affinity is syntactic too.** Writes are seen in assignments, `++`,
   `&x.f`, sends, `delete`, `clear` and `close`, and through methods only
   for atomic, `sync.Map`, `bytes.Buffer` and `strings.Builder` fields;

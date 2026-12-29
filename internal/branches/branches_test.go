@@ -143,6 +143,38 @@ func TestBreaks(t *testing.T) {
 	}
 }
 
+func TestBreaksOutsideBodies(t *testing.T) {
+	const deletes = "a b: risk a deletes store.Config breaking=true used by api.%s approx=false"
+	noConfig := edit(t, storeSrc, "type Config struct {\n\tPath string\n\tSize int\n}\n", "")
+	for _, tt := range []struct{ name, decl, want string }{
+		{"parameter", "func New(c *store.Config) {}", fmt.Sprintf(deletes, "New")},
+		{"result", "func New() []store.Config { return nil }", fmt.Sprintf(deletes, "New")},
+		{"field", "type New struct{ c store.Config }", fmt.Sprintf(deletes, "New")},
+		{"embedded", "type New struct{ *store.Config }", fmt.Sprintf(deletes, "New")},
+		{"interface", "type New interface{ Do(store.Config) }", fmt.Sprintf(deletes, "New")},
+		{"var type", "var New map[string]store.Config", fmt.Sprintf(deletes, "New")},
+		{"initializer", "var New = func() any { return store.Config{} }", fmt.Sprintf(deletes, "New")},
+		{"other package's name", "func New(Config int) {}", "a b: independent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRepo(t)
+			branch(r, "a", "master", map[string]string{"store/store.go": noConfig})
+			branch(r, "b", "master", map[string]string{"api/api.go": apiSrc + "\n" + tt.decl + "\n"})
+			check(t, compare(t, r, Options{}), tt.want)
+		})
+	}
+}
+
+// A signature that named the type before the branch is no new reference.
+func TestSignatureAlreadyReferred(t *testing.T) {
+	src := apiSrc + "\nfunc Use(c store.Config) int { return 1 }\n"
+	r := newRepo(t)
+	r.Commit("use", map[string]string{"api/api.go": src})
+	branch(r, "a", "master", map[string]string{"store/store.go": edit(t, storeSrc, "type Config struct", "type Settings struct")})
+	branch(r, "b", "master", map[string]string{"api/api.go": edit(t, src, "c store.Config) int { return 1 }", "c store.Config, n int) int { return n }")})
+	check(t, compare(t, r, Options{}), "a b: independent")
+}
+
 // A reference that was there before the branch is no news: whoever changed
 // the symbol saw it and had to update it.
 func TestBreaksOnlyNewReferences(t *testing.T) {

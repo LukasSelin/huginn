@@ -179,9 +179,11 @@ func (ld *loader) side(ctx context.Context, h head, from string) (*side, error) 
 	var olds, news []*ast.File
 	for _, fd := range rg.Files {
 		if fd.Old != nil && !fd.Old.Generated {
+			addOutsideBodies(fd.Old, fd.OldSource)
 			olds = append(olds, fd.Old)
 		}
 		if fd.New != nil && !fd.New.Generated {
+			addOutsideBodies(fd.New, fd.NewSource)
 			news = append(news, fd.New)
 		}
 	}
@@ -192,6 +194,17 @@ func (ld *loader) side(ctx context.Context, h head, from string) (*side, error) 
 	}
 	s.was, s.now = ld.index(olds, news), ld.index(news, olds)
 	return s, nil
+}
+
+// addOutsideBodies adds to the symbols of f, read from src, what they refer
+// to in signatures, type definitions and initializers. A range's files are
+// its own, so nobody else sees them change.
+func addOutsideBodies(f *ast.File, src []byte) {
+	refs := ast.OutsideBodies(f.Path, src)
+	for _, s := range f.Symbols {
+		s.Refs = append(s.Refs, refs[s.Key].Refs...)
+		s.FieldRefs = append(s.FieldRefs, refs[s.Key].FieldRefs...)
+	}
 }
 
 func (s *side) add(c *change) {
