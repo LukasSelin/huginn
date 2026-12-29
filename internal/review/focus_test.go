@@ -191,4 +191,14 @@ func TestMeet(t *testing.T) {
 	if alone[0].Through != (Step{}) || alone[0].ThroughAt(alone[0].Capabilities[0]) != -1 {
 		t.Errorf("an item alone meets at %+v", alone[0].Through)
 	}
+
+	// Nor does a function that makes the system call itself: no call on
+	// its path leaves it.
+	itself := []Focus{{Kind: FocusExternal, Name: "tickets.lock", Capabilities: []Capability{{
+		Name: "SYSTEM_CALLS", Path: []Step{{Package: pkg, Name: "tickets.lock"}},
+	}}}}
+	meet(itself)
+	if itself[0].Through != (Step{}) {
+		t.Errorf("a function making the call itself meets at %+v", itself[0].Through)
+	}
 }

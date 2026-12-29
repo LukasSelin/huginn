@@ -266,9 +266,11 @@ func meet(fs []Focus) {
 		for j < len(fs) && fs[i].SameExit(fs[j]) {
 			j++
 		}
-		if s, ok := meeting(fs[i:j]); ok && j-i > 1 {
-			for k := i; k < j; k++ {
-				fs[k].Through = s
+		if j-i > 1 { // an item alone may have no call leaving it
+			if s, ok := meeting(fs[i:j]); ok {
+				for k := i; k < j; k++ {
+					fs[k].Through = s
+				}
 			}
 		}
 		i = j
