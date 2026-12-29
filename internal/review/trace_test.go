@@ -53,7 +53,7 @@ type fakeCapslock struct {
 	failBase bool
 }
 
-func (f *fakeCapslock) run(_ context.Context, dir, root string, patterns []string) (capslock.Result, error) {
+func (f *fakeCapslock) run(_ context.Context, dir, root string, patterns []string, _ capslock.DirOf) (capslock.Result, error) {
 	src, err := os.ReadFile(filepath.Join(root, "billing", "billing.go"))
 	if err != nil {
 		return nil, err
@@ -200,7 +200,7 @@ func TestTraceFailures(t *testing.T) {
 	}
 
 	// Without the head, nothing is known.
-	fail := func(context.Context, string, string, []string) (capslock.Result, error) {
+	fail := func(context.Context, string, string, []string, capslock.DirOf) (capslock.Result, error) {
 		return nil, errors.New("capslock exploded")
 	}
 	rv, err = Build(context.Background(), repo, Options{Base: "master", Tracer: &Tracer{run: fail}})
@@ -303,5 +303,23 @@ func TestLastChanged(t *testing.T) {
 	c.LastChanged = 3 // past the call leaving the repository: held there
 	if c.LeavesChange() != 3 {
 		t.Errorf("LeavesChange past the repository = %d, want 3", c.LeavesChange())
+	}
+}
+
+// A package is in the module with the longest path it starts with, which
+// may be nested in another or beside it.
+func TestModulesDir(t *testing.T) {
+	m := modules{".": "example.com/shop", "tools": "example.com/shop/tools", "libs/pay": "example.com/pay"}
+	for pkg, want := range map[string]string{
+		"example.com/shop":            ".",
+		"example.com/shop/web":        "web",
+		"example.com/shop/tools/lint": "tools/lint",
+		"example.com/pay/card":        "libs/pay/card",
+		"example.com/shopping":        "",
+		"os/exec":                     "",
+	} {
+		if got, ok := m.dir(pkg); got != want || ok != (want != "") {
+			t.Errorf("dir(%q) = %q, %v, want %q", pkg, got, ok, want)
+		}
 	}
 }

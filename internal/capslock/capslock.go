@@ -47,8 +47,8 @@ const waitDelay = 5 * time.Second
 
 // Run analyses the packages that patterns ("./internal/git", ".") match in
 // the module at dir and returns what their functions reach, with the call
-// sites in files under root given relative to it.
-func (t *Tool) Run(ctx context.Context, dir, root string, patterns []string) (Result, error) {
+// sites in files under root given relative to it. dirOf is as for Parse.
+func (t *Tool) Run(ctx context.Context, dir, root string, patterns []string, dirOf DirOf) (Result, error) {
 	cmd := exec.CommandContext(ctx, t.exe, "-packages", strings.Join(patterns, ","), "-output", "json", "-force_local_module")
 	cmd.Dir = dir
 	cmd.WaitDelay = waitDelay
@@ -64,7 +64,7 @@ func (t *Tool) Run(ctx context.Context, dir, root string, patterns []string) (Re
 		}
 		return nil, fmt.Errorf("capslock: %w", err)
 	}
-	return Parse(out, root)
+	return Parse(out, root, dirOf)
 }
 
 // lastLines returns the last n non-empty lines of s, joined by "; ".
@@ -140,11 +140,18 @@ func (n *jsonInt) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// DirOf returns the directory, relative to the root and slash-separated,
+// of the package with an import path, and false when the package is not
+// one of the repository's.
+type DirOf func(pkg string) (string, bool)
+
 // Parse reads capslock's JSON output (-output json), keeping the call sites
-// of files under root relative to it. A function literal's capabilities
+// of files under root relative to it. The versions so far, up to 0.3.4,
+// name a call's file without its directory: that is the directory of the
+// package making the call, which dirOf finds. A function literal's capabilities
 // are its declaring function's, and paths that could not run as reported
 // are left out.
-func Parse(data []byte, root string) (Result, error) {
+func Parse(data []byte, root string, dirOf DirOf) (Result, error) {
 	var rep report
 	if err := json.Unmarshal(data, &rep); err != nil {
 		return nil, fmt.Errorf("capslock output: %w", err)
@@ -160,7 +167,7 @@ func Parse(data []byte, root string) (Result, error) {
 		if len(info.Path) == 0 {
 			continue
 		}
-		path, std := callPath(info, root)
+		path, std := callPath(info, root, dirOf)
 		fn, ok := declared(path[0])
 		if !ok || !plausible(path, std) {
 			continue
@@ -176,23 +183,40 @@ func Parse(data []byte, root string) (Result, error) {
 // callPath reads the path to a capability capslock found, with the call
 // sites in files under root relative to it, and which of its calls the
 // standard library makes.
-func callPath(info capabilityInfo, root string) (path []Call, std []bool) {
+func callPath(info capabilityInfo, root string, dirOf DirOf) (path []Call, std []bool) {
 	path = make([]Call, len(info.Path))
 	std = make([]bool, len(info.Path)) // called from the standard library
 	for i, p := range info.Path {
 		pkg, name := split(p.Name, p.Package)
 		path[i] = Call{Package: pkg, Name: name}
 		s := p.Site
-		if s == nil || i == 0 {
+		if s == nil || i == 0 || s.Filename == "" {
 			continue
 		}
-		if rel, ok := under(root, s.Filename); ok {
-			path[i].Path, path[i].Line = rel, int(s.Line)
+		file, ok := "", false
+		if filepath.IsAbs(s.Filename) {
+			file, ok = under(root, s.Filename)
+			std[i] = root != "" && !ok && !inModuleCache(s.Filename)
 		} else {
-			std[i] = root != "" && s.Filename != "" && !inModuleCache(s.Filename)
+			caller := path[i-1].Package
+			var dir string
+			dir, ok = dirOf(caller)
+			file = filepath.ToSlash(filepath.Join(dir, s.Filename))
+			std[i] = !ok && inStd(caller)
+		}
+		if ok {
+			path[i].Path, path[i].Line = file, int(s.Line)
 		}
 	}
 	return path, std
+}
+
+// inStd reports whether a package that is not the repository's is in the
+// standard library, by its import path: those of modules start with a
+// domain name.
+func inStd(pkg string) bool {
+	first, _, _ := strings.Cut(pkg, "/")
+	return !strings.Contains(first, ".")
 }
 
 // keep adds the capability c of fn, keeping the shorter path of two to the
