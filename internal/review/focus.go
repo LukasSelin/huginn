@@ -97,6 +97,12 @@ type Focus struct {
 	// with it. It is nil for other declarations and for deletions.
 	Evidence *TestEvidence `json:",omitempty"`
 
+	// Diff is the lines the item changes, those to read first marked over
+	// the whole focus (see readFirst). It is nil for an item that changes
+	// no declaration, for a deletion, and for one that edits no line of
+	// its own, such as a type broken by an embedded one.
+	Diff *Diff `json:",omitempty"`
+
 	// Through, for a FocusExternal item listed with others leaving the
 	// changed code by the same call, names the function where their paths
 	// meet (see meet), with no Path or Line; it is zero for an item listed
@@ -161,7 +167,8 @@ func (f Focus) MarshalJSON() ([]byte, error) {
 // the change adds or edits whose calls reach outside the process, by caps
 // (indexed as the changes), then exported API changes that break code,
 // then edits of existing production code, the largest reaching the most
-// callers first, then the imports between packages it starts, the most
+// callers first, those a report lists put beside what they are close to
+// (see beside), then the imports between packages it starts, the most
 // used first, then warnings about the types it touches.
 //
 // Code reaching outside the process comes first: what it does there
@@ -181,10 +188,14 @@ func (f Focus) MarshalJSON() ([]byte, error) {
 // or one that gains branches while none of its tests changed, counts for
 // more as well, and says so (see TestEvidence). What the history and the
 // tests add to an item's weight adds up: 1.3 and 1.2 make 1.5.
-func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *past, ch *changed) (out []Focus, note string) {
+//
+// With ps, the paths through the functions it edits, an edit that only
+// moves code into functions it adds weighs as little as a move.
+func focus(r *semdiff.Report, types []TypeReview, ps []Paths, caps map[int][]Capability, p *past, ch *changed) (out []Focus, note string) {
 	var external, breaking, behavior []Focus
 	weights := map[int]float64{}
 	found := map[int]Focus{}
+	moved := movedWhole(ps)
 	for i, c := range r.Changes {
 		var f Focus
 		switch {
@@ -200,7 +211,7 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 			continue
 		}
 		f.History, f.Evidence = p.of(c), ch.evidence(c)
-		weights[i], found[i] = weight(c, f.Reaches), f
+		weights[i], found[i] = weight(c, f.Reaches, moved[i]), f
 		switch {
 		case len(caps[i]) > 0:
 			f.Kind, f.Capabilities = FocusExternal, caps[i]
@@ -223,6 +234,7 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 
 	external = byExit(external)
 	meet(external)
+	beside(behavior[:min(len(behavior), FocusShown)], r)
 	out = append(external, breaking...)
 	out = append(out, behavior...)
 	out = append(out, dependencies(r.Relations)...)
@@ -234,6 +246,46 @@ func focus(r *semdiff.Report, types []TypeReview, caps map[int][]Capability, p *
 		}
 	}
 	return out, note
+}
+
+// beside orders the edits a report lists so that the reader switches
+// between places as little as possible: the first stays first, and after
+// each comes the one closest to it of those left, the first of equals: one
+// that calls it or that it calls, then one in its file, then one in its
+// package. Which edits are listed does not change.
+func beside(fs []Focus, r *semdiff.Report) {
+	for i := 1; i < len(fs); i++ {
+		next := i
+		for j := i + 1; j < len(fs); j++ {
+			if closeness(r, fs[i-1], fs[j]) > closeness(r, fs[i-1], fs[next]) {
+				next = j
+			}
+		}
+		f := fs[next]
+		copy(fs[i+1:next+1], fs[i:next])
+		fs[i] = f
+	}
+}
+
+// closeness is how little of what a reader has in mind changes between two
+// edits: 3 when one uses the other, 2 in the same file, 1 in the same
+// package, else 0.
+func closeness(r *semdiff.Report, a, b Focus) int {
+	x, y := r.Changes[a.Change], r.Changes[b.Change]
+	uses := func(c, by semdiff.Change) bool {
+		return slices.ContainsFunc(c.Callers, func(cl semdiff.Caller) bool {
+			return !cl.Approximate && cl.Name == by.Name && cl.Package == by.Package
+		})
+	}
+	switch {
+	case uses(x, y) || uses(y, x):
+		return 3
+	case x.Path == y.Path:
+		return 2
+	case x.Package == y.Package:
+		return 1
+	}
+	return 0
 }
 
 // byExit moves up next to each item the later ones sharing its exit,
@@ -380,12 +432,30 @@ func breakingFocus(i int, c semdiff.Change) Focus {
 	return f
 }
 
+// movedWhole returns the changes, by index, that only move code out of a
+// function: every step it drops is, as it was, in functions the change adds
+// and it calls, and it gains none.
+func movedWhole(ps []Paths) map[int]bool {
+	out := map[int]bool{}
+	for _, p := range ps {
+		out[p.Change] = p.Kind == PathsExtracted && !slices.ContainsFunc(p.Steps, func(s PathStep) bool {
+			return s.Mark != StepSame && s.Mark != StepMoved
+		})
+	}
+	return out
+}
+
 // weight ranks an edit of existing code: how much of it changed, times how
 // far it reaches. Complexity counts three times a statement, and reach
-// grows with the logarithm of the call sites.
-func weight(c semdiff.Change, reaches []semdiff.Caller) float64 {
+// grows with the logarithm of the call sites. What an edit that only moves
+// code out (see movedWhole) takes from the function did not change, so it
+// has no size.
+func weight(c semdiff.Change, reaches []semdiff.Caller, moved bool) float64 {
 	abs := func(n int) int { return max(n, -n) }
-	size := 1 + abs(c.StmtsAfter-c.StmtsBefore) + 3*abs(c.ComplexityAfter-c.ComplexityBefore) + len(c.Members)
+	size := 1
+	if !moved {
+		size += abs(c.StmtsAfter-c.StmtsBefore) + 3*abs(c.ComplexityAfter-c.ComplexityBefore) + len(c.Members)
+	}
 	sites := 0
 	for _, cl := range reaches {
 		sites += cl.Calls

@@ -127,7 +127,7 @@ The UI is backed by a small JSON API:
 | `GET /api/layers?step=commit\|week\|month` | every frame's live packages with their layer, and the references between them, marking those that run within a cycle; packages carry the journey's map layout |
 | `GET /api/affinity/types?months=n` | the struct types with methods, ranked by how much they seem to do, with edits counted over the last `n` months (12; 0 for all history) |
 | `GET /api/affinity?type=id\|name=dir.Type&months=n` | one type's affinity report, as `huginn affinity -json` prints it: the matrix, blocks, findings, change coupling, clients, names, suggested order and disagreements |
-| `GET /api/review?head=rev&base=rev&path=dir` | a merge request's review, as `huginn review` reports it, with what to look at first under `focus`: `head` defaults to `HEAD`, `base` to the remote's default branch, and `path`, repeated, limits it to folders; works while indexing. With `caps=1`, and capslock on `PATH`, it also traces what the change reaches outside the process, under each item's `capabilities`, with the call the first of them leaves the changed code by under `exit` (items leaving by the same call come one after another), where the group's paths meet under `through`, and on each capability `leavesChange` and `leaves`, the steps of its path leaving the changed code and the repository's, and `throughAt`, the step passing where they meet, and says so in `traced`. Once the history is indexed, each item editing existing code has under `history` what the history says of its symbol before the change: `edits` and `fixes`, `known`, `familiarity`, `departed` and `firstEdit`, the `factor` it multiplies the item's rank by, the `notes` saying why and under `missing` the symbols it usually changes with that the change leaves alone; what it says of the review as a whole, that every edit is its author's first, is under `historyNote`. With or without the history, each function or method on an item has under `evidence` what the tests say of it: `calling`, `changed`, `nearby`, `factor` and `note`. The page's other views come as `paths` (what each edit does to its function's paths), `parts` (the changed functions split into parts to read one at a time) and `layers` (the packages the change touches on the layers of the whole codebase) |
+| `GET /api/review?head=rev&base=rev&path=dir` | a merge request's review, as `huginn review` reports it, with what to look at first under `focus`, each item with the lines it changes under `diff`, and how many of all changed lines are to be read first under `reading`: `head` defaults to `HEAD`, `base` to the remote's default branch, and `path`, repeated, limits it to folders; works while indexing. With `caps=1`, and capslock on `PATH`, it also traces what the change reaches outside the process, under each item's `capabilities`, with the call the first of them leaves the changed code by under `exit` (items leaving by the same call come one after another), where the group's paths meet under `through`, and on each capability `leavesChange` and `leaves`, the steps of its path leaving the changed code and the repository's, and `throughAt`, the step passing where they meet, and says so in `traced`. Once the history is indexed, each item editing existing code has under `history` what the history says of its symbol before the change: `edits` and `fixes`, `known`, `familiarity`, `departed` and `firstEdit`, the `factor` it multiplies the item's rank by, the `notes` saying why and under `missing` the symbols it usually changes with that the change leaves alone; what it says of the review as a whole, that every edit is its author's first, is under `historyNote`. With or without the history, each function or method on an item has under `evidence` what the tests say of it: `calling`, `changed`, `nearby`, `factor` and `note`. The page's other views come as `paths` (what each edit does to its function's paths), `parts` (the changed functions split into parts to read one at a time) and `layers` (the packages the change touches on the layers of the whole codebase) |
 | `GET /api/review/options?head=rev` | what the review page offers to pick from: the branch checked out, the default target, every branch, and the directories holding Go code at `head` |
 
 ### `huginn silos`
@@ -341,8 +341,9 @@ branch (`origin/HEAD`, else `origin/main`, `origin/master`, `main` or
 `master`). Either way the head is compared from the merge base, as the merge
 request's own diff is.
 
-The report puts first what the change does that its diff does not show,
-then what it reaches, then what it is made of:
+The report puts first what to look at first, each with the lines of its
+diff to read and what the diff does not show, then what the change
+reaches, then what it is made of:
 
 - **Look here first** lists, most important first, the production code
   the change adds or edits that reaches outside the process, the network,
@@ -351,12 +352,15 @@ then what it reaches, then what it is made of:
   then the exported API the change breaks (a deleted, renamed or retyped
   symbol and its callers, or an interface's new methods and the
   implementers that lack them), then the existing production code it
-  edits, the largest edits reaching the most call sites first, each with
-  what it does to the function's paths (see
+  edits, the largest edits reaching the most call sites first, then the
+  imports between packages it starts, and the warnings about the blocks of
+  the types it touches. Each edit comes with what it does to the
+  function's paths (see
   [Paths through a function](#paths-through-a-function)), the production
-  code calling it and how many tests do, then the imports between
-  packages it starts, and the warnings about the blocks of the types it
-  touches. New code, pure renames and moves, and tests are left out, the
+  code calling it, how many tests do, and the lines to read (see
+  [The lines to read first](#the-lines-to-read-first)). An edit that only
+  moves code out into functions it adds counts as a small one, however
+  much it moves. New code, pure renames and moves, and tests are left out, the
   diff shows them whole, unless the new code reaches outside the process.
   Six edits, and six changes reaching outside, are listed; the rest are
   counted. A function no test calls, or one that gains branches while none
@@ -425,6 +429,62 @@ Files
   internal/web/prebuilt.go       +1 −1       1 symbol: body edit
 …
 ```
+
+#### The lines to read first
+
+A reviewer who has to find each symbol of *Look here first* in the diff
+loses the thread on the way. So each item there comes with the lines it
+changes, and the first line says how much of the whole that is:
+
+```
+$ huginn review -base fdb7373^1 -head fdb7373^2
+…
+Look here first
+  91 of the 362 lines it changes are shown here, those to read first
+  …
+  [edit] ast.(*refCollector).declare  internal/ast/refs.go:265
+      extracted into (*refCollector).assign · all 10 steps reappear
+      −16 stmts · cyclomatic 22 → 13 · nothing calls it
+      tests: no test calls it, and no test of its package changed
+       @ func (r *refCollector) declare(n goast.Node) bool › switch x := n.(type)
+    269       r.declareFields(x.Params)
+    270       r.declareFields(x.Results)
+        > … 23 lines now in (*refCollector).assign
+    271 + case *goast.AssignStmt, *goast.IncDecStmt, *goast.UnaryExpr, *goast.SendStmt, *goast.RangeStmt:
+    272 +     r.assign(x)
+    273   case *goast.ValueSpec:
+    274       for _, id := range x.Names {
+```
+
+The two sides compared are the declaration's, wherever they are. A
+function moved to another file or renamed shows the lines edited on the
+way, not all of it removed and added again; code indented or aligned anew
+is not a change, except within a string; and three lines or more removed
+here that a function the merge request adds has as they were, one after
+the other, are one line saying where they went (`>`). After `@` come the
+lines enclosing the hunk, what one would scroll up for. Line numbers are
+those after the change.
+
+At most 120 lines are shown over all items, unchanged ones around a change
+included, so that they can be read in one go; `-diff n` sets another
+number, and `-diff 0` shows none. Every item gets the hunk that matters
+most in it before any gets a second. The call that takes the function
+outside the process matters most, then a decision, way out or effect the
+change adds, edits or removes, or a changed signature, then other code. A
+hunk changing only comments is never shown. What is left out is counted
+under its item: `… 12 more changed lines not shown`.
+
+The edits listed are put in the order that takes the reader the least far
+from one to the next: the weightiest first, then after each one that calls
+it or that it calls, else one in the same file, else one in the same
+package. Which six are listed does not depend on this.
+
+`-format json` has the lines under each item's `Diff`: its `Hunks`, each
+with `First` (whether it is among those to read first), `Within` and
+`Lines` (`Op`, one of a space, `+`, `-` and `>`, `Old`, `New` and `Text`),
+and how many lines it has `Changed` and `Shown`. `Reading`, at the top
+level, has the same two for the merge request. `/api/review` has them in
+lower camel case. The examples below leave the lines out.
 
 #### What reaches outside the process
 
@@ -605,8 +665,8 @@ symbol the history does not know, new code, and a review without
 `-history` get no such line and keep their place.
 
 The history moves an item only among the items of its kind, by
-multiplying the weight that orders them, size times reach, by a factor
-between 1 and 2.025, so a much larger edit still comes first:
+multiplying the weight that ranks them, size times reach, by a factor
+between 1 and 2.025, so a much larger edit still ranks higher:
 
 | the history says | the item says | adds to the factor |
 | --- | --- | --- |
@@ -619,7 +679,7 @@ between 1 and 2.025, so a much larger edit still comes first:
 One fix says little, so it says nothing. That a symbol was often fixed is
 a fact about the code, and that its author is new to it one about who the
 index saw, so a first edit weighs what the weakest fix-proneness that
-counts does: the 3 fixes in 7 edits above add 0.21, and come before a
+counts does: the 3 fixes in 7 edits above add 0.21, and rank above a
 first edit of the same size and reach. Breaking API changes are not
 ordered by weight, so the history is shown on them without moving them.
 
@@ -706,10 +766,12 @@ waiting for the history to be indexed. What it reviews is kept in the
 address, as `/review?head=feature&path=services/billing`, so a review can be
 shared or bookmarked. The page opens on the same order as the report: the
 key numbers, counting production code, then *Look here first*, whose
-symbols lead to their changes. With capslock on `PATH` when `huginn serve`
+symbols lead to their changes. Under each item are the lines to read
+first, with a button for the others it changes. With capslock on `PATH` when `huginn serve`
 starts (and without `-caps=false`), the page shows the review at once and
 then traces what reaches outside the process, adding those paths to the
-top of *Look here first* when capslock is done; what it traced is kept, so
+top of *Look here first* when capslock is done, without moving the item
+being read; what it traced is kept, so
 a merge base many reviews share is traced once. Each function on the
 list says what the tests say of it (see
 [What the tests say](#what-the-tests-say)), and a review asked for once
@@ -911,6 +973,9 @@ git log / cat-file ──► internal/git ──► internal/ast ──► inter
   **internal/health**'s reading of commit messages and the knowledge
   model. Whether tests changed with a function is read from the diff and
   the callers alone (`evidence.go`).
+  The lines each item changes are compared declaration by declaration
+  (`diff.go`), and those to read first are picked over the whole list
+  (`first.go`).
 - **internal/knowledge** is the knowledge model: each author's decayed weight
   in each live symbol, and who counts as departed. The journey rolls it up
   per package frame by frame; **internal/silos** reads it at the last

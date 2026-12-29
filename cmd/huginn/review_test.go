@@ -59,6 +59,7 @@ func TestReview(t *testing.T) {
 		"scope: billing\n",
 		"→ 1 semantic change across 1 symbol\n",
 		"Look here first\n" +
+			"  7 of the 9 lines it changes are shown here, those to read first\n" +
 			"  [edit] billing.Charge  billing/billing.go:5\n" +
 			"      1 new path: if !payments.Authorize(n) → return 0 · 1 way out changed\n" +
 			"      +2 stmts · cyclomatic 1 → 2 · called by web.Serve\n",
@@ -95,7 +96,7 @@ func TestReviewFormats(t *testing.T) {
 	md := runReview(t, "-C", r.Dir, "-format", "markdown", "billing")
 	for _, want := range []string{
 		"### huginn review of `billing`\n",
-		"#### Look here first\n\n- **edit** `billing.Charge` at `billing/billing.go:5`: 1 new path: if !payments.Authorize(n) → return 0 · 1 way out changed — +2 stmts · cyclomatic 1 → 2 · called by `web.Serve`\n",
+		"#### Look here first\n\n7 of the 9 lines it changes are shown here, those to read first.\n\n- **edit** `billing.Charge` at `billing/billing.go:5`: 1 new path: if !payments.Authorize(n) → return 0 · 1 way out changed — +2 stmts · cyclomatic 1 → 2 · called by `web.Serve`\n",
 		"  \n  Paths: 1 new path: if !payments.Authorize(n) → return 0 · 1 way out changed\n" +
 			"  ```diff\n  + if !payments.Authorize(n) → return 0\n    return n\n  ```\n",
 		"**Outside the scope: 1 call site in 1 declaration, 1 package** (`example.com/shop/web`).",
@@ -283,18 +284,18 @@ func TestReviewCapabilitiesGrouped(t *testing.T) {
 		t.Errorf("markdown where the paths meet:\n%s\nwant\n%s", md.String(), wantMD)
 	}
 
-	// Past focusEdits items, a group shows those that fit and keeps all of
+	// Past review.FocusShown items, a group shows those that fit and keeps all of
 	// them for its header, and the rest are counted.
 	authorize := rv.Focus[0]
 	rv.Focus = nil
-	for range focusEdits + 2 {
+	for range review.FocusShown + 2 {
 		rv.Focus = append(rv.Focus, authorize)
 	}
 	shown, moreOutside, _ := shownFocus(rv.Focus)
 	if len(shown) != 1 {
 		t.Fatalf("shown %d runs, want 1", len(shown))
 	}
-	if len(shown[0].items) != focusEdits || len(shown[0].all) != focusEdits+2 || moreOutside != 2 {
+	if len(shown[0].items) != review.FocusShown || len(shown[0].all) != review.FocusShown+2 || moreOutside != 2 {
 		t.Errorf("shown %d runs, the first %d items of %d, %d more", len(shown), len(shown[0].items), len(shown[0].all), moreOutside)
 	}
 }
@@ -390,11 +391,11 @@ func TestReviewHistory(t *testing.T) {
 		t.Errorf("review without -history mentions it:\n%s", out)
 	}
 	if out := runReview(t, "-C", r.Dir, "-history"); !strings.Contains(out, "      +2 stmts · nothing calls it\n      "+tests+"\n      "+note+"\n") ||
-		!strings.Contains(out, "\nLook here first\n  "+once+"\n  [edit] ") || strings.Contains(out, "first edit here") {
+		!strings.Contains(out, "\nLook here first\n  2 of the 2 lines it changes are shown here, those to read first\n  "+once+"\n  [edit] ") || strings.Contains(out, "first edit here") {
 		t.Errorf("text lacks the history lines, or says first edit on the item:\n%s", out)
 	}
 	if out := runReview(t, "-C", r.Dir, "-history", "-format", "markdown"); !strings.Contains(out, "\n  - "+tests+"\n  - "+note+"\n") ||
-		!strings.Contains(out, "#### Look here first\n\n"+once+"\n\n- **edit** ") || strings.Contains(out, "first edit here") {
+		!strings.Contains(out, "#### Look here first\n\n2 of the 2 lines it changes are shown here, those to read first.\n\n"+once+"\n\n- **edit** ") || strings.Contains(out, "first edit here") {
 		t.Errorf("markdown lacks the history lines, or says first edit on the item:\n%s", out)
 	}
 	var rv struct {
@@ -413,5 +414,76 @@ func TestReviewHistory(t *testing.T) {
 	}
 	if out := runReview(t, "-C", r.Dir, "-format", "json"); strings.Contains(out, `"History`) {
 		t.Errorf("JSON without -history has a History field")
+	}
+}
+
+// Each item of the focus comes with the lines to read first, in every
+// format, within the budget -diff sets.
+func TestReviewDiff(t *testing.T) {
+	r := shop(t)
+	const text = "" +
+		"        - func Charge(n int) int { return n }\n" +
+		"      5 + func Charge(n int) int {\n" +
+		"      6 +     if !payments.Authorize(n) {\n" +
+		"      7 +         return 0\n" +
+		"      8 +     }\n" +
+		"      9 +     return n\n" +
+		"     10 + }\n"
+	if out := runReview(t, "-C", r.Dir); !strings.Contains(out, text) || !strings.Contains(out, "\n  9 of the 16 lines it changes are shown here, those to read first\n") {
+		t.Errorf("text lacks the diff:\n%s", out)
+	}
+	if out := runReview(t, "-C", r.Dir, "-diff", "7"); !strings.Contains(out, text) || !strings.Contains(out, "       … 2 changed lines not shown\n") {
+		t.Errorf("text with 7 lines lacks the first diff, or shows the second:\n%s", out)
+	}
+	if out := runReview(t, "-C", r.Dir, "-diff", "0"); strings.Contains(out, "+ func Charge") || strings.Contains(out, "shown") {
+		t.Errorf("text with -diff 0 shows or counts lines:\n%s", out)
+	}
+	const md = "\n  ```diff\n  @@ line 5 @@\n" +
+		"  -func Charge(n int) int { return n }\n" +
+		"  +func Charge(n int) int {\n" +
+		"  +\tif !payments.Authorize(n) {\n" +
+		"  +\t\treturn 0\n" +
+		"  +\t}\n" +
+		"  +\treturn n\n" +
+		"  +}\n  ```\n"
+	if out := runReview(t, "-C", r.Dir, "-format", "markdown"); !strings.Contains(out, md) {
+		t.Errorf("markdown lacks the diff:\n%s", out)
+	}
+	var rv struct {
+		Reading review.Reading
+		Focus   []struct{ Diff *review.Diff }
+	}
+	if err := json.Unmarshal([]byte(runReview(t, "-C", r.Dir, "-format", "json")), &rv); err != nil {
+		t.Fatal(err)
+	}
+	if rv.Reading != (review.Reading{Shown: 9, Changed: 16}) || len(rv.Focus) == 0 || rv.Focus[0].Diff == nil ||
+		len(rv.Focus[0].Diff.Hunks) != 1 || !rv.Focus[0].Diff.Hunks[0].First || len(rv.Focus[0].Diff.Hunks[0].Lines) != 7 {
+		t.Errorf("JSON reading %+v, focus %+v", rv.Reading, rv.Focus)
+	}
+}
+
+// A hunk says what encloses it, and one of moved lines where they went. A
+// fence in the code does not end the fenced block.
+func TestDiffText(t *testing.T) {
+	d := &review.Diff{Changed: 3, Shown: 1, Hunks: []review.DiffHunk{
+		{Lines: []review.DiffLine{{Op: review.LineAdded, New: 2, Text: "left out"}}},
+		{
+			First: true, Within: []string{"func F(" + strings.Repeat("x", 90), "if ok"},
+			Lines: []review.DiffLine{
+				{Op: review.LineMoved, Old: 7, Text: "… 9 lines now in g"},
+				{Op: review.LineAdded, New: 5, Text: "\ts := \"```\""},
+				{Op: review.LineSame, Old: 16, New: 6},
+			},
+		},
+	}}
+	within := "func F(" + strings.Repeat("x", withinWidth-8) + "… › if ok"
+	var text, md bytes.Buffer
+	(&printer{w: &text}).diff(d, "")
+	if want := "     @ " + within + "\n      > … 9 lines now in g\n    5 +     s := \"```\"\n    6\n     … 2 more changed lines not shown\n"; text.String() != want {
+		t.Errorf("text:\n%s\nwant:\n%s", text.String(), want)
+	}
+	(&markdown{w: &md}).diff(d, "  ")
+	if want := "\n  ```diff\n  @@ line 5 @@ " + within + "\n  !… 9 lines now in g\n  +\ts := \"'''\"\n   \n  ```\n\n  2 more changed lines not shown.\n\n"; md.String() != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", md.String(), want)
 	}
 }

@@ -27,6 +27,7 @@ type reviewJSON struct {
 	Relations relationsJSON `json:"relations"`
 	Types     []typeJSON    `json:"types"`
 	Focus     []focusJSON   `json:"focus"`
+	Reading   readingJSON   `json:"reading"`
 
 	// HistoryNote is what the history says of the review as a whole, in
 	// place of each item, as review.Review.HistoryNote has it.
@@ -81,6 +82,54 @@ type focusJSON struct {
 	Through      *stepJSON        `json:"through,omitempty"`
 	History      *historyJSON     `json:"history,omitempty"`
 	Evidence     *evidenceJSON    `json:"evidence,omitempty"`
+	Diff         *diffJSON        `json:"diff,omitempty"`
+}
+
+// readingJSON is how much of the diff the focus shows to read first, as
+// review.Reading has it: shown of the changed lines.
+type readingJSON struct {
+	Shown   int `json:"shown"`
+	Changed int `json:"changed"`
+}
+
+// diffJSON is the lines an item changes, as review.Diff has it: the hunks
+// marked first are to be read first, the others when asked for.
+type diffJSON struct {
+	Hunks   []diffHunkJSON `json:"hunks"`
+	Changed int            `json:"changed"`
+	Shown   int            `json:"shown"`
+}
+
+// diffHunkJSON is a run of changed lines, within the lines enclosing it,
+// outermost first.
+type diffHunkJSON struct {
+	First  bool           `json:"first"`
+	Within []string       `json:"within"`
+	Lines  []diffLineJSON `json:"lines"`
+}
+
+// diffLineJSON is one line of a hunk: op is " ", "+", "-", or ">" for lines
+// that moved to a declaration the change adds, and old and new its number
+// on each side, 0 for none.
+type diffLineJSON struct {
+	Op   string `json:"op"`
+	Old  int    `json:"old"`
+	New  int    `json:"new"`
+	Text string `json:"text"`
+}
+
+func diffOf(d *review.Diff) *diffJSON {
+	if d == nil {
+		return nil
+	}
+	out := &diffJSON{Hunks: make([]diffHunkJSON, len(d.Hunks)), Changed: d.Changed, Shown: d.Shown}
+	for i, h := range d.Hunks {
+		out.Hunks[i] = diffHunkJSON{First: h.First, Within: orEmpty(h.Within), Lines: make([]diffLineJSON, len(h.Lines))}
+		for j, l := range h.Lines {
+			out.Hunks[i].Lines[j] = diffLineJSON(l)
+		}
+	}
+	return out
 }
 
 // historyJSON is what the indexed history says of the symbol an item
@@ -147,6 +196,7 @@ func focusesJSON(fs []review.Focus) []focusJSON {
 		out[i] = focusJSON{
 			Kind: f.Kind.String(), Name: f.Name, Path: f.Path, Line: f.Line, What: f.What, Why: f.Why,
 			Change: f.Change, Reaches: callersJSON(f.Reaches), Tests: f.Tests, Implementers: f.Implementers,
+			Diff: diffOf(f.Diff),
 		}
 		for _, c := range f.Capabilities {
 			cj := capabilityJSON{
@@ -352,6 +402,7 @@ func newReviewJSON(rv *review.Review) *reviewJSON {
 		},
 		Types:       typesJSON(rv.Types),
 		Focus:       focusesJSON(rv.Focus),
+		Reading:     readingJSON(rv.Reading),
 		HistoryNote: rv.HistoryNote,
 		Paths:       pathsListJSON(rv.Paths),
 		Parts:       partsJSON(rv.Parts),
