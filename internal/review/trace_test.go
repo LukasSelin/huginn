@@ -224,6 +224,11 @@ func TestTraceCapslock(t *testing.T) {
 	}
 	tool, err := capslock.Find()
 	if err != nil {
+		// CI installs capslock, so a skip there would only hide that this
+		// test no longer runs.
+		if os.Getenv("CI") != "" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	r := gittest.New(t)

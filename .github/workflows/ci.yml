@@ -45,5 +45,10 @@ jobs:
         with:
           version: v2.13.2
 
+      # Two tests run the real capslock, and fail here without it. The version
+      # is pinned so that a new release cannot turn CI red by itself.
+      - name: Install capslock
+        run: go install github.com/google/capslock/cmd/capslock@v0.3.4
+
       - name: go test
         run: go test ./...

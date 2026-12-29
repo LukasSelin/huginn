@@ -220,6 +220,11 @@ func TestRun(t *testing.T) {
 	}
 	tool, err := Find()
 	if err != nil {
+		// CI installs capslock, so a skip there would only hide that this
+		// test no longer runs.
+		if os.Getenv("CI") != "" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	dir := t.TempDir()
