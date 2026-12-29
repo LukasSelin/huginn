@@ -45,6 +45,12 @@
 // that could become types of their own, with how the methods change
 // together, who calls them and what their names share; without a type, the
 // types that look like they do too much.
+//
+//	huginn branches [-C dir] [-base rev] [-n count] [branch ...]
+//
+// compares the unmerged branches two by two: which change the same symbols,
+// and which change something that the other starts to refer to, a break that
+// git merges without a conflict. Named branches limit it to their pairs.
 package main
 
 import (
@@ -73,7 +79,8 @@ const usage = `usage:
   huginn semdiff [-C dir] [-include-generated] [-callers n] rev
   huginn review [-C dir] [-base rev] [-head rev] [-format text|markdown|json] [-callers n] [-diff n] [-caps=false] [folder ...]
   huginn silos [-C dir] [-branch rev] [-no-cache] [-n count] [-leaves name,...]
-  huginn affinity [-C dir] [-branch rev] [-tests] [-no-cache] [-months n] [-hub share] [-min-co n] [-n count] [-json] [type]`
+  huginn affinity [-C dir] [-branch rev] [-tests] [-no-cache] [-months n] [-hub share] [-min-co n] [-n count] [-json] [type]
+  huginn branches [-C dir] [-base rev] [-n count] [branch ...]`
 
 func main() {
 	cmds := map[string]func(context.Context, io.Writer, io.Writer, []string) error{
@@ -84,6 +91,7 @@ func main() {
 		"story":    tell,
 		"silos":    listSilos,
 		"affinity": showAffinity,
+		"branches": compareBranches,
 	}
 	if len(os.Args) < 2 || cmds[os.Args[1]] == nil {
 		fmt.Fprintln(os.Stderr, usage)

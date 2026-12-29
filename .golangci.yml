@@ -46,7 +46,7 @@ linters:
       #   analyses    internal/journey, internal/health, internal/semdiff,
       #               internal/cohesion
       #   reports     internal/story, internal/silos, internal/review,
-      #               internal/affinity
+      #               internal/affinity, internal/branches
       #   ui          internal/web
       #   cmd         cmd/huginn (may use anything)
       #
@@ -118,6 +118,7 @@ linters:
             - "**/internal/silos/*.go"
             - "**/internal/review/*.go"
             - "**/internal/affinity/*.go"
+            - "**/internal/branches/*.go"
             - "!$test"
           allow:
             - $gostd
